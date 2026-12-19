@@ -1,0 +1,7 @@
+desc: Warm soft clipper
+drive:3<0,24,0.1>Drive (dB)
+@init
+amp = exp(drive * 0.11512925465);
+@sample
+spl0 = tanh(spl0 * amp);
+spl1 = tanh(spl1 * amp);

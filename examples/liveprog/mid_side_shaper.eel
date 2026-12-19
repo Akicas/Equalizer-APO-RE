@@ -1,0 +1,11 @@
+desc: Mid and side gain
+mid_db:0<-24,12,0.1>Mid (dB)
+side_db:0<-24,12,0.1>Side (dB)
+@init
+mg = 0.5 * exp(mid_db * 0.11512925465);
+sg = 0.5 * exp(side_db * 0.11512925465);
+@sample
+m = (spl0 + spl1) * mg;
+s = (spl0 - spl1) * sg;
+spl0 = m + s;
+spl1 = m - s;

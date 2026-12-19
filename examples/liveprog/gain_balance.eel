@@ -1,0 +1,10 @@
+desc: Gain and stereo balance
+gain_db:0<-60,12,0.1>Gain (dB)
+balance:0<-1,1,0.01>Balance
+@init
+amp = exp(gain_db * 0.11512925465);
+lg = amp * (1 - max(balance, 0));
+rg = amp * (1 + min(balance, 0));
+@sample
+spl0 *= lg;
+spl1 *= rg;

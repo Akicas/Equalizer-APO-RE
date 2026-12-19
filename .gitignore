@@ -1,0 +1,7 @@
+.work/
+build/
+vcpkg_installed/
+.vs/
+*.user
+dist/
+*.log

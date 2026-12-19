@@ -1,0 +1,382 @@
+#include "stdafx.h"
+#include <filesystem>
+#define ENABLE_SNDFILE_WINDOWS_PROTOTYPES 1
+#include <sndfile.h>
+#include "filters/ConvolutionConfig.h"
+#include <fstream>
+#include <immintrin.h>
+#include "helpers/ConfigProfileHelper.h"
+#include <mpParser.h>
+#include "FilterEngine.h"
+#include "helpers/LogHelper.h"
+#include "helpers/MemoryHelper.h"
+#include "helpers/RegistryHelper.h"
+#include <objbase.h>
+#include <thread>
+
+constexpr unsigned frames = 4800;
+
+static std::vector<float> render(const wchar_t* path)
+{
+    FilterEngine engine;
+    engine.initialize(48000, 2, 2, 2, 3, frames, path);
+    std::vector<float> input(frames * 2), output(frames * 2);
+    for (unsigned i = 0; i < frames; ++i)
+    {
+        input[2*i] = float(0.5 * sin(2 * M_PI * i / 48));
+        input[2*i+1] = 0.25f;
+    }
+    engine.getParser()->SetExpr(L"b");
+    if (engine.getParser()->Eval().GetFloat() != 5)
+        throw std::runtime_error("Eval semicolon delimiter failed");
+    engine.process(output.data(), input.data(), frames);
+    return output;
+}
+
+namespace fs = std::filesystem;
+
+static void check(bool condition, const char* what)
+{
+    if (!condition)
+        throw std::runtime_error(what);
+}
+
+static void init(FilterEngine& engine, const fs::path& dir, bool capture, bool live = false)
+{
+    engine.setDeviceInfo(capture, true, L"Test", L"", L"", L"");
+    if (live)
+        engine.enableDirectoryWatching();
+    engine.initialize(48000, 2, 2, 2, 3, frames, dir.wstring());
+    auto parser = engine.getParser();
+    parser->SetExpr(L"deviceIsCapture");
+    check(parser->Eval().GetFloat() == int(capture), "deviceIsCapture");
+    parser->SetExpr(L"configRole");
+    check(parser->Eval().GetString() == (capture ? L"capture" : L"playback"), "configRole");
+}
+
+static void gain(FilterEngine& engine, double db)
+{
+    std::vector<float> data(frames * 2, 1);
+    engine.process(data.data(), data.data(), frames);
+    check(fabs(data.back() - pow(10., db / 20)) < 1e-5, "profile gain");
+}
+
+static void safety(FilterEngine& engine)
+{
+    float data[] = {NAN, INFINITY, -INFINITY, 1};
+    float out[4];
+    unsigned original = _mm_getcsr();
+    unsigned csr = original & ~unsigned(_MM_FLUSH_ZERO_ON | _MM_DENORMALS_ZERO_ON);
+    _mm_setcsr(csr);
+    engine.process(out, data, 2);
+    check(_mm_getcsr() == csr, "interleaved MXCSR");
+    check(out[0] == 0 && out[1] == 0 && out[2] == 0 && out[3] > 0, "interleaved sanitizer");
+    float* planes[] = {data, data + 2};
+    _mm_setcsr(csr);
+    engine.process(planes, planes, 2);
+    check(_mm_getcsr() == csr, "planar MXCSR");
+    _mm_setcsr(original);
+    check(data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] > 0, "planar sanitizer");
+}
+
+static void profiles(const fs::path& dir)
+{
+    auto legacy = dir / "config.txt";
+    auto playback = dir / "playback_config.txt";
+    auto capture = dir / "capture_config.txt";
+    auto include = dir / "mic.txt";
+    auto clean = dir / "clean";
+    fs::create_directory(clean);
+    check(ConfigProfile::ensureDualConfigFiles(clean.wstring()), "starter creation");
+    check(fs::exists(clean / "playback_config.txt") && fs::exists(clean / "capture_config.txt"), "starter files");
+    std::ofstream(legacy) << "Preamp: -6 dB\n";
+    {
+        FilterEngine p, c;
+        init(p, dir, false);
+        init(c, dir, true);
+        gain(p, -6);
+        gain(c, 0);
+        safety(c);
+        check(ConfigProfile::ensureDualConfigFiles(dir.wstring()), "migration");
+        check(p.hasWatchedFilesChanged() && c.hasWatchedFilesChanged(), "root creation");
+        for (auto path : {legacy, playback})
+        {
+            std::string line;
+            std::getline(std::ifstream(path), line);
+            check(line == "Preamp: -6 dB", "legacy copy");
+        }
+    }
+    std::ofstream(capture) << "Include: mic.txt\n";
+    std::ofstream(include) << "Preamp: +3 dB\n";
+    check(ConfigProfile::ensureDualConfigFiles(dir.wstring()), "idempotent migration");
+    {
+        FilterEngine p, c;
+        init(p, dir, false);
+        init(c, dir, true);
+        gain(p, -6);
+        gain(c, 3);
+        safety(p);
+        // -6 dB takes the smallest normal below the normal range (FTZ).
+        // +3 dB would turn the largest subnormal into a normal value (DAZ).
+        unsigned saved = _mm_getcsr();
+        _mm_setcsr(saved & ~unsigned(_MM_FLUSH_ZERO_ON | _MM_DENORMALS_ZERO_ON));
+        float tiny[] = {FLT_MIN, FLT_MIN};
+        p.process(tiny, tiny, 1);
+        check(tiny[0] == 0, "FTZ inactive");
+        float denormal[] = {std::nextafter(FLT_MIN, 0.f), 0};
+        float* channels[] = {denormal, denormal + 1};
+        c.process(channels, channels, 1);
+        check(denormal[0] == 0, "DAZ inactive");
+        _mm_setcsr(saved);
+        std::ofstream(include, std::ios::app) << "# changed\n";
+        check(!p.hasWatchedFilesChanged() && c.hasWatchedFilesChanged(), "capture include isolation");
+    }
+    {
+        FilterEngine p, c;
+        init(p, dir, false);
+        init(c, dir, true);
+        std::ofstream(playback, std::ios::app) << "# changed\n";
+        check(p.hasWatchedFilesChanged() && !c.hasWatchedFilesChanged(), "playback isolation");
+        c.watchFile((dir / "external").wstring());
+        std::ofstream(dir / "external") << "test";
+        check(c.hasWatchedFilesChanged(), "external creation");
+    }
+    FilterEngine p, c;
+    init(p, dir, false, true);
+    init(c, dir, true, true);
+    auto wait = [](FilterEngine& engine, unsigned count)
+    {
+        for (int i = 0; i < 500 && engine.getReloadCount() < count; ++i)
+            Sleep(10);
+        check(engine.getReloadCount() == count, "live reload timeout or duplicate");
+    };
+    std::ofstream(include) << "Preamp: -12 dB\n# live\n";
+    wait(c, 1);
+    gain(c, -12);
+    Sleep(600);
+    check(p.getReloadCount() == 0, "playback cross-reload");
+    std::ofstream(playback) << "Preamp: -9 dB\n";
+    wait(p, 1);
+    gain(p, -9);
+    Sleep(600);
+    check(c.getReloadCount() == 1, "capture cross-reload");
+    std::ofstream(capture) << "Preamp: +1 dB\n";
+    wait(c, 2);
+    gain(c, 1);
+    Sleep(600);
+    check(p.getReloadCount() == 1, "capture root isolation");
+}
+
+static void writeIR(const fs::path& path, int channels, int rate, const std::vector<float>& data)
+{
+    SF_INFO info = {};
+    info.channels = channels;
+    info.samplerate = rate;
+    info.format = SF_FORMAT_WAV | SF_FORMAT_FLOAT;
+    auto file = sf_wchar_open(path.c_str(), SFM_WRITE, &info);
+    check(file != nullptr, "create IR");
+    auto written = sf_write_float(file, data.data(), data.size());
+    check(sf_close(file) == 0 && size_t(written) == data.size(), "write IR");
+}
+
+static void convolution(const fs::path& dir)
+{
+    fs::create_directory(dir);
+    const auto path = dir / "room ir.wav";
+    const auto config = dir / "playback_config.txt";
+    std::ofstream(dir / "capture_config.txt") << "Preamp: 0 dB\n";
+    auto options = ConvolutionConfig::parse(L"mOdE=Direct fILE=音乐\\room ir.wav");
+    check(options.path == L"音乐\\room ir.wav" && options.mode == ConvolutionMode::Direct &&
+          ConvolutionConfig::parse(options.serialize()).path == options.path, "config round trip");
+    check(ConvolutionConfig::parse(L"room ir.wav").serialize() == L"room ir.wav", "legacy config");
+
+    std::vector<float> ir(4 * 32);
+    ir[0] = .8f;
+    ir[5*4+1] = .3f;
+    ir[10*4+2] = .2f;
+    ir[3*4+3] = .7f;
+    writeIR(path, 4, 48000, ir);
+
+    auto run = [&](const char* parameters, unsigned channels, std::vector<float> signal, bool variable)
+    {
+        std::ofstream(config) << "Convolution: " << parameters << "\n";
+        FilterEngine engine;
+        engine.setDeviceInfo(false, true, L"Test", L"", L"", L"");
+        engine.initialize(48000, channels, channels, channels, channels == 2 ? 3 : 51, 256, dir.wstring());
+        unsigned pos = 0;
+        for (unsigned n : variable ? std::vector<unsigned>{128,256,300,17,323} :
+                                     std::vector<unsigned>{256,256,256,256})
+        {
+            float* buffer = signal.data() + pos * channels;
+            engine.process(buffer, buffer, n);
+            pos += n;
+        }
+        return signal;
+    };
+    auto verify = [](const std::vector<float>& actual, const std::vector<float>& expected, const char* name)
+    {
+        for (size_t i = 0; i < actual.size(); ++i)
+            if (!(fabs(actual[i] - expected[i]) < 1e-5))
+            {
+                fprintf(stderr, "%s sample %zu: got %g expected %g\n", name, i, actual[i], expected[i]);
+                throw std::runtime_error(name);
+            }
+    };
+    auto matrix = [&](const char* params, float left, float right, bool alternate, bool variable, unsigned channels)
+    {
+        std::vector<float> x(1024 * channels), y(x.size());
+        for (unsigned i = 0; i < 1024; ++i)
+        {
+            float l = x[i*channels] = left * (variable ? float(sin(.1*i)) : float(i == 0));
+            float r = x[i*channels+1] = right * (variable ? float(cos(.2*i)) : float(i == 0));
+            y[i*channels] += .8f*l;
+            if (i+3 < 1024) y[(i+3)*channels+1] += .7f*r;
+            if (i+5 < 1024) y[(i+5)*channels+!alternate] += .3f*(alternate ? r : l);
+            if (i+10 < 1024) y[(i+10)*channels+alternate] += .2f*(alternate ? l : r);
+            for (unsigned c = 2; c < channels; ++c)
+                y[i*channels+c] = x[i*channels+c] = .125f*c;
+        }
+        verify(run(params, channels, x, variable), y, params);
+    };
+    matrix("room ir.wav", 1, 0, false, false, 2);
+    matrix("room ir.wav", 0, 1, false, false, 2);
+    matrix("room ir.wav", 1, .5f, false, true, 2);
+    matrix("Mode=TrueStereo Layout=LL_RL_LR_RR File=\"room ir.wav\"", 1, .5f, true, false, 2);
+    matrix("Mode=TrueStereo File=room ir.wav", 1, .5f, false, true, 4);
+    for (unsigned channels : {2u, 4u})
+    {
+        std::vector<float> x(1024 * channels), y(x.size());
+        for (unsigned c = 0; c < channels; ++c)
+        {
+            x[c] = .2f*(c+1);
+            for (unsigned i = 0; i < 32; ++i)
+                y[i*channels+c] = x[c]*ir[i*4+c];
+        }
+        verify(run(channels == 2 ? "Mode=Direct File=room ir.wav" : "room ir.wav", channels, x, true),
+               y, "direct");
+    }
+    {
+        FilterEngine playback, capture;
+        init(playback, dir, false);
+        init(capture, dir, true);
+        check(!playback.hasWatchedFilesChanged(), "IR baseline");
+        ir.resize(256);
+        writeIR(path, 4, 48000, ir);
+        check(playback.hasWatchedFilesChanged() && !capture.hasWatchedFilesChanged(), "IR watch isolation");
+    }
+    // Odd capacity, oversized planar callback and a delayed second partition.
+    ir.assign(2 * 300, 0);
+    ir[0] = .25f;
+    ir[2*270+1] = .75f;
+    writeIR(path, 2, 48000, ir);
+    {
+        FilterEngine engine;
+        engine.setDeviceInfo(false, true, L"Test", L"", L"", L"");
+        engine.initialize(48000, 2, 2, 2, 3, 255, dir.wstring());
+        std::vector<float> left(600), right(600), expected(600);
+        left[0] = right[0] = 1;
+        float* planes[] = {left.data(), right.data()};
+        engine.process(planes, planes, 600);
+        expected[0] = .25f;
+        verify(left, expected, "planar left");
+        expected[0] = 0;
+        expected[270] = .75f;
+        verify(right, expected, "planar right");
+    }
+    ir.assign(700, 0);
+    ir[441] = .5f;
+    writeIR(path, 1, 44100, ir);
+    std::vector<float> x(2048);
+    x[0] = 1;
+    auto y = run("room ir.wav", 2, x, true);
+    double dc = 0, tone = 0;
+    for (unsigned i = 0; i < 1024; ++i)
+    {
+        dc += y[2*i];
+        tone += y[2*i]*cos(2*M_PI*i/48);
+        check(fabs(y[2*i+1]) < 1e-6 && (i == 480 || fabs(y[2*i]) < .1), "IR timing");
+    }
+    check(y[960] > .45 && fabs(dc-.5) < 1e-5 && fabs(tone-.5) < 1e-5, "IR resampling gain");
+}
+
+// Exercise the local DLL directly, without registering it or binding an endpoint.
+static void lifetimeTests(const fs::path& path)
+{
+    auto dll = LoadLibraryW(path.c_str());
+    check(dll != nullptr, "load local APO");
+    using GetFactory = HRESULT (STDAPICALLTYPE *)(REFCLSID, REFIID, void**);
+    auto getFactory = reinterpret_cast<GetFactory>(GetProcAddress(dll, "DllGetClassObject"));
+    IClassFactory* factory = nullptr;
+    check(getFactory && SUCCEEDED(getFactory(EQUALIZERAPO_POST_MIX_GUID, IID_PPV_ARGS(&factory))), "factory");
+    IUnknown* apo = nullptr;
+    check(SUCCEEDED(factory->CreateInstance(nullptr, IID_PPV_ARGS(&apo))), "APO creation");
+    for (IUnknown* object : {apo, static_cast<IUnknown*>(factory)})
+        check(object->AddRef() == 2 && object->Release() == 1 && object->Release() == 0, "COM reference counts");
+    FreeLibrary(dll);
+}
+
+static void concurrentLogging(const fs::path& path)
+{
+    FILE* file = _wfopen(path.c_str(), L"wt");
+    check(file != nullptr, "open log");
+    LogHelper::reset();
+    LogHelper::set(file, false, true, false);
+    std::thread writers[4];
+    for (auto& writer : writers)
+        writer = std::thread([file] {
+            for (int i = 0; i < 32; ++i)
+            {
+                LogHelper::set(file, false, true, false);
+                LogFStatic(L"%s", L"entry");
+            }
+        });
+    for (auto& writer : writers) writer.join();
+    LogHelper::set(stderr, false, true, false);
+    fclose(file);
+    std::ifstream log(path);
+    std::string line;
+    for (int i = 0; i < 128; ++i)
+        check(std::getline(log, line) && line == "entry", "serialized logging");
+}
+
+#include "james.inc"
+int wmain(int argc, wchar_t** argv)
+{
+    const auto path = argc == 2 ? std::filesystem::absolute(argv[1])
+                                : std::filesystem::absolute(argv[0]).parent_path() / "smoke.txt";
+    MemoryHelper::free(nullptr);
+    LogHelper::set(stderr, false, true, false);
+    auto dir = std::filesystem::temp_directory_path() / ("eapo-" + std::to_string(GetCurrentProcessId()));
+    if (!fs::create_directory(dir)) return 4;
+    try
+    {
+        lifetimeTests(fs::absolute(argv[0]).parent_path() / "EqualizerAPO.dll");
+        concurrentLogging(dir / "test.log");
+        jamesTests(dir / "james");
+        profiles(dir);
+        convolution(dir / "convolution");
+    }
+    catch (const std::exception& error)
+    {
+        fprintf(stderr, "Engine test failed: %s\n", error.what());
+        fs::remove_all(dir);
+        return 5;
+    }
+    fs::remove_all(dir);
+    auto output = render(path.c_str());
+    if (output != render(path.c_str())) return 3;
+    // After settling, the peak adds 3 dB at 1 kHz and leaves DC unchanged.
+    for (unsigned i = frames / 2; i < frames; ++i)
+    {
+        double tone = 0.5 * sin(2 * M_PI * i / 48) * pow(10., -3./20);
+        double dc = 0.25 * pow(10., -6./20);
+        if (!(fabs(output[2*i] - tone) < 1e-4 && fabs(output[2*i+1] - dc) < 1e-4))
+        {
+            fprintf(stderr, "Frame %u: expected %g %g, got %g %g\n",
+                    i, tone, dc, output[2*i], output[2*i+1]);
+            return 1;
+        }
+    }
+    puts("PASS: deterministic stereo output, -3 dB at 1 kHz and -6 dB at DC");
+}
+

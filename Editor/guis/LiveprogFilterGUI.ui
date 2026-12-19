@@ -1,0 +1,12 @@
+<ui version="4.0">
+ <class>LiveprogFilterGUI</class>
+ <widget class="QWidget" name="LiveprogFilterGUI">
+  <layout class="QGridLayout" name="grid">
+   <item row="0" column="0" colspan="8">
+    <widget class="QLabel" name="title">
+     <property name="text"><string>Live Programmable DSP</string></property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+</ui>
