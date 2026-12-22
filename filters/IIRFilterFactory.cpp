@@ -18,6 +18,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 */
 
 #include "stdafx.h"
+#include <cmath>
 #define _USE_MATH_DEFINES
 #include <cmath>
 #include <regex>
@@ -82,6 +83,12 @@ vector<IFilter*> IIRFilterFactory::createFilter(const wstring& configPath, wstri
 								for (auto it = coefficientStrings.begin(); it != coefficientStrings.end(); it++)
 								{
 									coefficients.push_back(wcstod(it->c_str(), NULL));
+								}
+
+								if (coefficients[order + 1] == 0.0 || !std::isfinite(coefficients[order + 1]))
+								{
+									LogF(L"Invalid IIR coefficient a0: %g", coefficients[order + 1]);
+									return {};
 								}
 
 								wstringstream stream;

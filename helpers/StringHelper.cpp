@@ -51,6 +51,7 @@ wstring StringHelper::replaceIllegalCharacters(const wstring& filename)
 wstring StringHelper::toWString(const string& s, unsigned codepage)
 {
 	int length = MultiByteToWideChar(codepage, 0, s.c_str(), -1, NULL, 0);
+	if (length <= 0) return {};
 	wchar_t* charBuf = new wchar_t[length];
 	MultiByteToWideChar(codepage, 0, s.c_str(), -1, charBuf, length);
 	wstring result = charBuf;
@@ -62,6 +63,7 @@ wstring StringHelper::toWString(const string& s, unsigned codepage)
 string StringHelper::toString(const wstring& s, unsigned codepage)
 {
 	int length = WideCharToMultiByte(codepage, 0, s.c_str(), -1, NULL, 0, NULL, NULL);
+	if (length <= 0) return {};
 	char* charBuf = new char[length];
 	WideCharToMultiByte(codepage, 0, s.c_str(), -1, charBuf, length, NULL, NULL);
 	string result = charBuf;
@@ -170,9 +172,9 @@ wstring StringHelper::getSystemErrorString(long status)
 		LocalFree(buf);
 
 		// remove trailing newline
-		if (result.back() == L'\n')
+		if (!result.empty() && result.back() == L'\n')
 			result.erase(prev(result.end()));
-		if (result.back() == L'\r')
+		if (!result.empty() && result.back() == L'\r')
 			result.erase(prev(result.end()));
 		return result;
 	}

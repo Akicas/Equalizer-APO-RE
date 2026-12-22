@@ -382,13 +382,22 @@ HRESULT EqualizerAPO::LockForProcess(UINT32 u32NumInputConnections,
 		hr = childCfg->LockForProcess(u32NumInputConnections, ppInputConnections, u32NumOutputConnections,
 			ppOutputConnections);
 		if (SUCCEEDED(hr))
+			{
 			TraceF(L"Success in LockForProcess of child apo");
+		}
+		else
+		{
+			LogF(L"Child APO LockForProcess failed (0x%08X)", (unsigned)hr);
+			resetChild();
+		}
 	}
 
 	hr = CBaseAudioProcessingObject::LockForProcess(u32NumInputConnections, ppInputConnections,
 		u32NumOutputConnections, ppOutputConnections);
 	if (FAILED(hr))
 	{
+		if (childCfg != NULL)
+			childCfg->UnlockForProcess();
 		LogF(L"Error in CBaseAudioProcessingObject::LockForProcess");
 		return hr;
 	}

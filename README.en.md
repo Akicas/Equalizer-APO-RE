@@ -71,7 +71,7 @@ Convolution: ir\room_4ch.wav
 #    Or pick a specific mode (Auto / TrueStereo / Direct) and channel order (LL_LR_RL_RR / LL_RL_LR_RR):
 # Convolution: Mode=TrueStereo Layout=LL_RL_LR_RR File="ir\room_4ch.wav"
 
-# 2. JamesDSP Multiband Dynamic Range Compander
+# 2. JamesDSP Multiband Dynamic Range Compander (Points ratio range: -1.2..1.2, negative compresses, positive expands)
 #    TimeConstant: 0.001–10 s | Granularity: 0–4 | TFResolution: 0=STFT, 1=CWT, 2=CWT-STFT, 3=Gammatone
 Compander: TimeConstant=0.22 Granularity=2 TFResolution=0 Points="95:-1; 200:0; 400:1; 800:0; 1600:-1; 3400:0; 7500:1"
 
@@ -79,7 +79,7 @@ Compander: TimeConstant=0.22 Granularity=2 TFResolution=0 Points="95:-1; 200:0; 
 #    Includes 3 starter scripts in config\liveprog\: gain_balance.eel, soft_clipper.eel, mid_side_shaper.eel
 Liveprog: File="liveprog\soft_clipper.eel" Params="drive=1.2"
 
-# 4. JamesDSP Soundstage Wideness (0=Narrow/Mono, 50=Neutral, 100=Wide)
+# 4. JamesDSP Soundstage Wideness (30=Narrow, 50=Neutral, 75=Wide)
 #    On 5.1/7.1 surround, only stereo pairs are processed; Center (C) and LFE are left untouched.
 SoundstageWideness: Level=65
 ```

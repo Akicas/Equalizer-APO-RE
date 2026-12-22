@@ -18,7 +18,7 @@
 */
 
 #include "stdafx.h"
-#include <Shlwapi.h>
+#include <filesystem>
 
 #include "helpers/LogHelper.h"
 #include "helpers/StringHelper.h"
@@ -52,25 +52,15 @@ vector<IFilter*> IncludeFilterFactory::createFilter(const wstring& configPath, w
 {
 	if (command == L"Include")
 	{
-		wstring value = parameters;
-		while (value.length() > 0 && iswspace(value[0]))
-			value = value.substr(1);
-
-		wstring includePath;
-		if (PathIsRelativeW(value.c_str()))
+		const auto value = StringHelper::trim(parameters);
+		if (value.empty())
 		{
-			wchar_t filePath[MAX_PATH];
-			configPath._Copy_s(filePath, sizeof(filePath) / sizeof(wchar_t), MAX_PATH);
-			if (configPath.size() < MAX_PATH)
-				filePath[configPath.size()] = L'\0';
-			else
-				filePath[MAX_PATH - 1] = L'\0';
-			PathRemoveFileSpecW(filePath);
-			PathAppendW(filePath, value.c_str());
-			includePath = filePath;
+			command = L"";
+			return {};
 		}
-		else
-			includePath = value;
+
+		const auto includePath = std::filesystem::absolute(
+			std::filesystem::path(configPath).parent_path() / value).lexically_normal().wstring();
 
 		if (recursionDepth >= RECURSION_LIMIT)
 			LogF(L"Skipping include of %s as recursion limit of %d has been reached", value.c_str(), RECURSION_LIMIT);

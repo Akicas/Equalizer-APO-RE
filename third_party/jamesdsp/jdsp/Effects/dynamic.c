@@ -1554,8 +1554,8 @@ void FFTCompanderInit(FFTCompander *cm, float fs, int tfresolution, unsigned int
 	{
 		// Time domain method
 		double fb_bwERBs = 3.0;
-		double fb_lowFreqHz = 40.0;
-		double fb_highFreqHz = 20000.0;
+		double fb_highFreqHz = min(20000.0, fs * 0.45);
+		double fb_lowFreqHz = min(40.0, fb_highFreqHz * 0.1);
 #define freq2erb(freq) (9.265 * log(1.0 + freq / (24.7 * 9.265)))
 #define erb2freq(erb) (24.7 * 9.265 * (exp(erb / 9.265) - 1))
 		double ERBS[DYN_BANDS_GAMMATONE];

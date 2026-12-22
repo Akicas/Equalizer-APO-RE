@@ -69,9 +69,11 @@ int main(int argc, char* argv[])
 		if (loadTranslation(editorTranslator, QLocale(), "Editor", ":/translations"))
 			application.installTranslator(&editorTranslator);
 
-		QString configPath = QDir::currentPath();
+		QString configPath = QCoreApplication::applicationDirPath();
 		if (RegistryHelper::keyExists(APP_REGPATH) && RegistryHelper::valueExists(APP_REGPATH, L"ConfigPath"))
 			configPath = QString::fromStdWString(RegistryHelper::readValue(APP_REGPATH, L"ConfigPath"));
+		else if (QDir(configPath + "/config").exists())
+			configPath += "/config";
 		QDir configDir(configPath);
 
 		if (!RegistryHelper::keyExists(USER_REGPATH))

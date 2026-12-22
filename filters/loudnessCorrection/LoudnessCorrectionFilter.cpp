@@ -44,19 +44,28 @@ LoudnessCorrectionFilter::LoudnessCorrectionFilter(const FilterParameters& fPara
 
 LoudnessCorrectionFilter::~LoudnessCorrectionFilter()
 {
-	if (_stopParameterUpdateThreadEvent)
-	{
-		SetEvent(_stopParameterUpdateThreadEvent);
-	}
-	WaitForSingleObject(_parameterUpdateThreadHandle, INFINITE);
+	stopUpdateThread();
 	DeleteCriticalSection(&_parameterUpdateSection);
-	CloseHandle(_stopParameterUpdateThreadEvent);
-	CloseHandle(_parameterUpdateThreadHandle);
-	CloseHandle(_parameterchangedEvent);
+}
+
+void LoudnessCorrectionFilter::stopUpdateThread()
+{
+	if (_stopParameterUpdateThreadEvent)
+		SetEvent(_stopParameterUpdateThreadEvent);
+	if (_parameterUpdateThreadHandle)
+		WaitForSingleObject(_parameterUpdateThreadHandle, INFINITE);
+
+	for (auto handle : {&_parameterUpdateThreadHandle, &_stopParameterUpdateThreadEvent, &_parameterchangedEvent})
+	{
+		if (*handle)
+			CloseHandle(*handle);
+		*handle = NULL;
+	}
 }
 
 std::vector<std::wstring> LoudnessCorrectionFilter::initialize(float sampleRate, unsigned maxFrameCount, std::vector<std::wstring> channelNames)
 {
+	stopUpdateThread();
 	this->_channelCount = channelNames.size();
 	_lowShelfBiquads.resize(_channelCount);
 	_highShelfBiquads.resize(_channelCount);
@@ -85,7 +94,8 @@ std::vector<std::wstring> LoudnessCorrectionFilter::initialize(float sampleRate,
 	}
 	_stopParameterUpdateThreadEvent = CreateEvent(NULL, true, false, NULL);
 	_parameterchangedEvent = CreateEvent(NULL, true, false, NULL);
-	_parameterUpdateThreadHandle = CreateThread(NULL, 0, &parameterUpdateThread, this, 0, NULL);
+	if (_stopParameterUpdateThreadEvent && _parameterchangedEvent)
+		_parameterUpdateThreadHandle = CreateThread(NULL, 0, &parameterUpdateThread, this, 0, NULL);
 
 	return channelNames;
 }
@@ -108,6 +118,7 @@ void LoudnessCorrectionFilter::getLShelfParamter(const float& volume, double& fr
 	}
 	else
 	{
+		preAmp = 0.0;
 		gain = 0;
 	}
 }
@@ -149,7 +160,7 @@ unsigned long __stdcall LoudnessCorrectionFilter::parameterUpdateThread(void* pa
 				if (vol != volOld)
 				{
 					lCorrection->getLShelfParamter(vol, freqLS, qLS, gainLS, preAmp);
-					lCorrection->_attFactor = exp(preAmp / 6 * log(2));
+					lCorrection->_attFactorUpdate = exp(preAmp / 6 * log(2));
 					lCorrection->getHShelfParamter(vol + (float)preAmp, freqHS, qHS, gainHS);
 					lCorrection->upDateBiquadCoefficients(freqHS, qHS, gainHS, true);
 					lCorrection->upDateBiquadCoefficients(freqLS, qLS, gainLS, false);
@@ -187,13 +198,14 @@ void LoudnessCorrectionFilter::process(float** output, float** input, unsigned f
 		output = input;
 		return;
 	}
-	if (WaitForSingleObject(_parameterchangedEvent, 0) == WAIT_OBJECT_0)
+	if (_parameterchangedEvent && WaitForSingleObject(_parameterchangedEvent, 0) == WAIT_OBJECT_0)
 	{
 		for (unsigned i = 0; i < _channelCount; i++)
 		{
 			_lowShelfBiquads[i].setCoefficients(_aLS, _a0LS);
 			_highShelfBiquads[i].setCoefficients(_aHS, _a0HS);
 		}
+		_attFactor = _attFactorUpdate;
 		_neutral = upDateNeutral();
 		ResetEvent(_parameterchangedEvent);
 	}
@@ -233,7 +245,7 @@ void LoudnessCorrectionFilter::upDateBiquadCoefficients(const double& freq, cons
 	beta = 2 * sqrt(A) * alpha;
 
 	double a0;
-	TryEnterCriticalSection(&_parameterUpdateSection);
+	EnterCriticalSection(&_parameterUpdateSection);
 	if (highshelf)
 	{
 		a0 = (A + 1) - (A - 1) * cs + beta;

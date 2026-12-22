@@ -47,13 +47,17 @@ std::vector<std::wstring> VSTPluginFilter::initialize(float sampleRate, unsigned
 
 	void* mem = MemoryHelper::alloc(sizeof(VSTPluginInstance));
 	VSTPluginInstance* firstEffect = new(mem) VSTPluginInstance(library, 2);
-	if (!firstEffect->initialize())
+	const auto channels = firstEffect->initialize() ? max(firstEffect->numInputs(), firstEffect->numOutputs()) : 0;
+	if (channels <= 0)
 	{
-		LogF(L"The VST plugin %s crashed during initialization.", libPath.c_str());
+		LogF(L"The VST plugin %s failed to initialize or has no channels.", libPath.c_str());
+		firstEffect->~VSTPluginInstance();
+		MemoryHelper::free(firstEffect);
 		skipProcessing = true;
+		return channelNames;
 	}
 
-	effectChannelCount = max(firstEffect->numInputs(), firstEffect->numOutputs());
+	effectChannelCount = channels;
 	// round up
 	effectCount = (channelCount + (effectChannelCount - 1)) / effectChannelCount;
 	effects = (VSTPluginInstance**)MemoryHelper::alloc(effectCount * sizeof(VSTPluginInstance*));

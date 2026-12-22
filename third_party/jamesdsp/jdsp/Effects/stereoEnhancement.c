@@ -64,7 +64,7 @@ void StereoEnhancementProcess(JamesDSPLib *jdsp, size_t n)
 				snh->sumStates[j] = snh->sumStates[j] * (1.0f - snh->emaAlpha[j]) + sumSq * snh->emaAlpha[j];
 				snh->diffStates[j] = snh->diffStates[j] * (1.0f - snh->emaAlpha[j]) + diffSq * snh->emaAlpha[j];
 				float centre = 0.0f;
-				if (sumSq > FLT_EPSILON)
+				if (snh->sumStates[j] > FLT_EPSILON && snh->diffStates[j] < snh->sumStates[j])
 					centre = (0.5f - sqrtf(snh->diffStates[j] / snh->sumStates[j]) * 0.5f) * sum;
 				bandLeft[j] = (bandLeft[j] - centre) * snh->mix + centre * snh->minusMix;
 				bandRight[j] = (bandRight[j] - centre) * snh->mix + centre * snh->minusMix;

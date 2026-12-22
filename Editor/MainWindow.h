@@ -50,7 +50,7 @@ public:
 	void doChecks();
 	void runDeviceSelector();
 	void load(QString path, bool fromInclude = false);
-	bool save(FilterTable* filterTable, QString path);
+	bool save(FilterTable* filterTable, QString path, bool analyze = true);
 	bool isEmpty();
 	void openProfiles();
 	bool shouldRestart();
@@ -107,6 +107,7 @@ private:
 	QDir configDir;
 	QString roots[2], rememberedDevices[2];
 	bool captureTab = false;
+	int rememberedChannelMasks[2] = {0, 0};
 	int restoredRole = -1;
 	void populateDevices();
 	bool roleForPath(const QString& path) const;

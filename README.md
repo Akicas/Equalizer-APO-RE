@@ -71,7 +71,7 @@ Convolution: ir\room_4ch.wav
 #    如果手头的脉冲声道顺序不同，或者想强制指定模式，可以写成下面这样：
 # Convolution: Mode=TrueStereo Layout=LL_RL_LR_RR File="ir\room_4ch.wav"
 
-# 2. JamesDSP 多频段动态范围压扩器（把不同频段的响度动态调得更均衡或更有层次）
+# 2. JamesDSP 多频段动态范围压扩器（把不同频段的响度动态调得更均衡或更有层次；Points 系数范围 -1.2~1.2，负数压缩、正数扩展）
 #    TimeConstant: 反应速度(0.001–10秒) | Granularity: 细腻度(0–4) | TFResolution: 算法(0=STFT 1=CWT 2=CWT-STFT 3=时域Gammatone)
 Compander: TimeConstant=0.22 Granularity=2 TFResolution=0 Points="95:-1; 200:0; 400:1; 800:0; 1600:-1; 3400:0; 7500:1"
 
@@ -79,7 +79,7 @@ Compander: TimeConstant=0.22 Granularity=2 TFResolution=0 Points="95:-1; 200:0; 
 #    安装包自带了 3 个现成脚本放在 config\liveprog\：gain_balance.eel、soft_clipper.eel、mid_side_shaper.eel
 Liveprog: File="liveprog\soft_clipper.eel" Params="drive=1.2"
 
-# 4. JamesDSP 声场宽度（0=变窄/单声道，50=原声不变，100=最宽；5.1/7.1 音箱下不会碰中置人声和低音炮）
+# 4. JamesDSP 声场宽度（30=较窄，50=原声不变，75=最宽；5.1/7.1 音箱下不会碰中置人声和低音炮）
 SoundstageWideness: Level=65
 ```
 

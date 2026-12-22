@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <thread>
 #include <mutex>
@@ -83,7 +84,9 @@ public:
 private:
 	void run();
 
-	std::wstring pipeName;
+	const std::wstring pipeName;
+	std::atomic<bool> stopSent{false};
+	std::atomic<bool> running{true};
 	std::thread thread;
 	std::list<std::string> answers;
 	std::mutex mutex;

@@ -1833,8 +1833,8 @@ Change the file permissions or copy the files to the config directory.</source>
         <translation>频率 (Hz)</translation>
     </message>
     <message>
-        <source>Gain (dB)</source>
-        <translation>增益 (dB)</translation>
+        <source>Ratio (-1.2..1.2)</source>
+        <translation>压扩系数 (-1.2~1.2)</translation>
     </message>
     <message>
         <source>Reset to Flat</source>
@@ -1921,16 +1921,16 @@ Change the file permissions or copy the files to the config directory.</source>
         <translation>重置</translation>
     </message>
     <message>
-        <source>0 Narrow / Mono</source>
-        <translation>0 窄 / 单声道</translation>
+        <source>30 Narrow</source>
+        <translation>30 较窄</translation>
     </message>
     <message>
         <source>50 Neutral</source>
-        <translation>50 自然</translation>
+        <translation>50 原声不变</translation>
     </message>
     <message>
-        <source>100 Wide</source>
-        <translation>100 宽</translation>
+        <source>75 Wide</source>
+        <translation>75 最宽</translation>
     </message>
 </context>
 <context>

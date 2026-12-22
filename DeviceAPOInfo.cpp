@@ -120,11 +120,9 @@ wstring DeviceAPOInfo::getDefaultDevice(bool input, int role)
 				PROPVARIANT variant;
 				PropVariantInit(&variant);
 				hr = propertyStore->GetValue(guidPropertyKey, &variant);
-				if (SUCCEEDED(hr))
-				{
+				if (SUCCEEDED(hr) && variant.vt == VT_LPWSTR && variant.pwszVal)
 					result = variant.pwszVal;
-					PropVariantClear(&variant);
-				}
+				PropVariantClear(&variant);
 				propertyStore->Release();
 			}
 			endPoint->Release();
@@ -168,7 +166,18 @@ bool DeviceAPOInfo::checkAPORegistration(bool fix)
 			{
 				PathRemoveFileSpecW(path);
 				wstring params = wstring(L"/s \"") + path + L"\\EqualizerAPO.dll\"";
-				ShellExecuteW(NULL, L"open", L"regsvr32.exe", params.c_str(), NULL, SW_SHOWNORMAL);
+				SHELLEXECUTEINFOW sei = {};
+				sei.cbSize = sizeof(sei);
+				sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+				sei.lpVerb = L"open";
+				sei.lpFile = L"regsvr32.exe";
+				sei.lpParameters = params.c_str();
+				sei.nShow = SW_SHOWNORMAL;
+				if (ShellExecuteExW(&sei) && sei.hProcess)
+				{
+					WaitForSingleObject(sei.hProcess, 15000);
+					CloseHandle(sei.hProcess);
+				}
 			}
 		}
 	}
@@ -213,7 +222,7 @@ bool DeviceAPOInfo::load(const wstring& deviceGuid, wstring defaultDeviceGuid)
 			WAVEFORMATEX* waveFormat = (WAVEFORMATEX*)&format[8];
 			channelCount = waveFormat->nChannels;
 			sampleRate = waveFormat->nSamplesPerSec;
-			if (waveFormat->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
+			if (waveFormat->wFormatTag == WAVE_FORMAT_EXTENSIBLE && format.size() >= sizeof(WAVEFORMATEXTENSIBLE) + 8)
 			{
 				WAVEFORMATEXTENSIBLE* waveFormatExtensible = (WAVEFORMATEXTENSIBLE*)waveFormat;
 				channelMask = waveFormatExtensible->dwChannelMask;

@@ -92,6 +92,10 @@ MainWindow::MainWindow(QDir configDir, QWidget* parent)
 	instantModeCheckBox->setToolTip(tr("Changes are saved immediately"));
 	connect(instantModeCheckBox, SIGNAL(toggled(bool)), this, SLOT(instantModeEnabled(bool)));
 	ui->mainToolBar->addWidget(instantModeCheckBox);
+	ui->mainToolBar->addSeparator();
+	for (bool input : {false, true})
+		ui->mainToolBar->addAction(input ? tr("Capture Config") : tr("Playback Config"),
+			this, [this, input] { load(roots[input]); });
 
 	spacer = new QWidget;
 	spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -100,9 +104,9 @@ MainWindow::MainWindow(QDir configDir, QWidget* parent)
 	ui->mainToolBar->addWidget(new QLabel(tr("Device: ")));
 
 	deviceComboBox = new QComboBox;
-	deviceComboBox->setMaximumWidth(320);
+	deviceComboBox->setMaximumWidth(260);
 	deviceComboBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-	deviceComboBox->setMinimumContentsLength(12);
+	deviceComboBox->setMinimumContentsLength(10);
 	deviceComboBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	connect(deviceComboBox, SIGNAL(activated(int)), this, SLOT(deviceSelected(int)));
 	ui->mainToolBar->addWidget(deviceComboBox);
@@ -125,8 +129,6 @@ MainWindow::MainWindow(QDir configDir, QWidget* parent)
 	for (bool input : {false, true})
 	{
 		roots[input] = QDir::toNativeSeparators(QString::fromStdWString(ConfigProfile::root(dir, input, useRegistry)));
-		ui->mainToolBar->addAction(input ? tr("Capture Config") : tr("Playback Config"),
-			this, [this, input] { load(roots[input]); });
 	}
 
 	connect(channelConfigurationComboBox, SIGNAL(activated(int)), this, SLOT(channelConfigurationSelected(int)));
@@ -304,10 +306,14 @@ void MainWindow::load(QString path, bool fromInclude)
 	inputStream.seekg(0);
 
 	QList<QString> lines;
+	bool firstLine = true;
 	while (inputStream.good())
 	{
 		string encodedLine;
 		getline(inputStream, encodedLine);
+		if (firstLine && encodedLine.compare(0, 3, "\xEF\xBB\xBF") == 0)
+			encodedLine.erase(0, 3);
+		firstLine = false;
 		if (encodedLine.size() > 0 && encodedLine[encodedLine.size() - 1] == '\r')
 			encodedLine.resize(encodedLine.size() - 1);
 
@@ -334,7 +340,7 @@ void MainWindow::load(QString path, bool fromInclude)
 	updateRecentFiles();
 }
 
-bool MainWindow::save(FilterTable* filterTable, QString path)
+bool MainWindow::save(FilterTable* filterTable, QString path, bool analyze)
 {
 	QElapsedTimer timer;
 	timer.start();
@@ -379,7 +385,8 @@ bool MainWindow::save(FilterTable* filterTable, QString path)
 
 	qDebug("Saving took %.1f ms", timer.nsecsElapsed() / 1e6);
 
-	startAnalysis();
+	if (analyze)
+		startAnalysis();
 	return true;
 }
 
@@ -484,11 +491,14 @@ void MainWindow::deviceSelected(int index)
 	for (const GUIChannelHelper::ChannelConfigurationInfo& info : infos)
 		channelConfigurationComboBox->addItem(info.name, info.channelMask);
 
+	int selected = channelConfigurationComboBox->findData(rememberedChannelMasks[captureTab]);
+	channelConfigurationComboBox->setCurrentIndex(selected < 0 ? 0 : selected);
 	channelConfigurationSelected(channelConfigurationComboBox->currentIndex());
 }
 
 void MainWindow::channelConfigurationSelected(int index)
 {
+	rememberedChannelMasks[captureTab] = channelConfigurationComboBox->itemData(index).toInt();
 	shared_ptr<AbstractAPOInfo> selectedDevice;
 	int channelMask;
 	getDeviceAndChannelMask(&selectedDevice, &channelMask, captureTab);
@@ -665,7 +675,7 @@ void MainWindow::on_actionSaveAs_triggered()
 	if (dialog.exec() == QDialog::Accepted)
 	{
 		QString savePath = dialog.selectedFiles().at(0);
-		if (!save(filterTable, savePath))
+		if (!save(filterTable, savePath, false))
 			return;
 		filterTable->setConfigPath(QDir::toNativeSeparators(savePath));
 
@@ -938,7 +948,7 @@ FilterTable* MainWindow::addTab(QString title, QString tooltip, QString configPa
 
 void MainWindow::getDeviceAndChannelMask(shared_ptr<AbstractAPOInfo>* selectedDevice, int* channelMask, bool input)
 {
-	*channelMask = 0;
+	*channelMask = rememberedChannelMasks[input];
 	if (input == captureTab)
 	{
 		*selectedDevice = deviceComboBox->currentData().value<shared_ptr<AbstractAPOInfo>>();
@@ -1061,18 +1071,11 @@ void MainWindow::loadPreferences()
 		restoreGeometry(geometryValue.toByteArray());
 	instantModeCheckBox->setChecked(settings.value("instantMode", true).toBool());
 	rememberedDevices[0] = settings.value("selectedDevice").toString();
+	rememberedChannelMasks[0] = settings.value("selectedChannelMask").toInt();
+	rememberedChannelMasks[1] = settings.value("captureChannelMask").toInt();
 	rememberedDevices[1] = settings.value("captureDevice").toString();
 	populateDevices();
 	deviceSelected(deviceComboBox->currentIndex());
-
-	int selectedChannelMask = settings.value("selectedChannelMask").toInt();
-	if (selectedChannelMask != 0)
-	{
-		int index = channelConfigurationComboBox->findData(selectedChannelMask);
-		if (index != -1)
-			channelConfigurationComboBox->setCurrentIndex(index);
-	}
-	channelConfigurationSelected(channelConfigurationComboBox->currentIndex());
 
 	ui->startFromComboBox->setCurrentIndex(settings.value("analysis/startFrom").toInt());
 	ui->analysisChannelComboBox->setCurrentText(settings.value("analysis/channel").toString());
@@ -1148,8 +1151,8 @@ void MainWindow::savePreferences()
 	settings.setValue("instantMode", instantModeCheckBox->isChecked());
 	settings.setValue("selectedDevice", rememberedDevices[0]);
 	settings.setValue("captureDevice", rememberedDevices[1]);
-	int channelMask = channelConfigurationComboBox->currentData().toInt();
-	settings.setValue("selectedChannelMask", channelMask);
+	settings.setValue("selectedChannelMask", rememberedChannelMasks[0]);
+	settings.setValue("captureChannelMask", rememberedChannelMasks[1]);
 
 	settings.setValue("analysis/startFrom", ui->startFromComboBox->currentIndex());
 	settings.setValue("analysis/channel", ui->analysisChannelComboBox->currentText());

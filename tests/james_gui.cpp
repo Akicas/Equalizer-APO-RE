@@ -55,6 +55,8 @@ static bool checkChinese(const QLocale &locale)
     return mode && mode->itemText(0) == "自动（四声道 → 真立体声）"
         && hasLabel(convolution, "四声道顺序") && hasLabel(comp, "时频分辨率")
         && hasLabel(live, "实时可编程 DSP") && hasLabel(live, "编译成功")
+        && hasLabel(comp, "压扩系数 (-1.2~1.2)")
+        && hasLabel(width, "30 较窄") && hasLabel(width, "50 原声不变") && hasLabel(width, "75 最宽")
         && hasLabel(width, "声场宽度  |  仅适用于立体声播放");
 }
 
@@ -102,13 +104,18 @@ int main(int argc, char **argv)
             gain->setValue(-6);
         }
         else if (factory == &width)
-            gui->findChild<QSlider *>()->setValue(90);
+        {
+            auto slider = gui->findChild<QSlider *>();
+            if (!slider || slider->minimum() != 30 || slider->maximum() != 75)
+                return 7;
+            slider->setValue(75);
+        }
         else if (gui->findChildren<QDoubleSpinBox *>().size() != 15)
             return 5;
         gui->store(command, params);
         if (factory == &live && !params.contains("gain_db=-6"))
             return 6;
-        if (factory == &width && params != "Level=90")
+        if (factory == &width && params != "Level=75")
             return 7;
         QString saved = params;
         gui.reset(factory->createFilterGUI(command, params));

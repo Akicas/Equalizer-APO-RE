@@ -46,7 +46,7 @@ vector<wstring> CopyFilter::initialize(float sampleRate, unsigned maxFrameCount,
 	cleanup();
 
 	assignmentCount = (unsigned)assignments.size();
-	internalAssignments = (InternalAssignment*)MemoryHelper::alloc(assignmentCount * sizeof(Assignment));
+	internalAssignments = assignmentCount ? (InternalAssignment*)MemoryHelper::alloc(assignmentCount * sizeof(InternalAssignment)) : NULL;
 
 	vector<wstring> outChannelNames;
 

@@ -8,6 +8,7 @@
 #include "helpers/ConfigProfileHelper.h"
 #include <mpParser.h>
 #include "FilterEngine.h"
+#include "filters/loudnessCorrection/LoudnessCorrectionFilter.h"
 #include "helpers/LogHelper.h"
 #include "helpers/MemoryHelper.h"
 #include "helpers/RegistryHelper.h"
@@ -86,9 +87,18 @@ static void profiles(const fs::path& dir)
     auto capture = dir / "capture_config.txt";
     auto include = dir / "mic.txt";
     auto clean = dir / "clean";
-    fs::create_directory(clean);
     check(ConfigProfile::ensureDualConfigFiles(clean.wstring()), "starter creation");
     check(fs::exists(clean / "playback_config.txt") && fs::exists(clean / "capture_config.txt"), "starter files");
+    {
+        std::ofstream(clean / "playback_config.txt") << "\xEF\xBB\xBFPreamp: -4 dB\nInclude:   \nInclude: sub/gain.txt \t\n";
+        fs::create_directory(clean / "sub");
+        std::ofstream(clean / "sub/gain.txt") << "Preamp: -2 dB\n";
+        FilterEngine engine;
+        init(engine, clean, false);
+        gain(engine, -6);
+        fs::last_write_time(clean, fs::last_write_time(clean) - std::chrono::seconds(2));
+        check(!engine.hasWatchedFilesChanged(), "empty include watched directory");
+    }
     std::ofstream(legacy) << "Preamp: -6 dB\n";
     {
         FilterEngine p, c;
@@ -340,6 +350,29 @@ static void concurrentLogging(const fs::path& path)
 }
 
 #include "james.inc"
+static void auditRegressionTests(const fs::path& dir)
+{
+    check(RegistryHelper::isWindowsVersionAtLeast(10, 0), "Windows 10 or later");
+    check(!RegistryHelper::isWindowsVersionAtLeast(99, 0), "future Windows version");
+    {
+        LoudnessCorrectionFilter unused(LoudnessCorrectionFilter::FilterParameters{});
+    }
+
+    const auto path = dir / "pass-through.txt";
+    for (const char* config : {"Delay: 0 ms", "Filter: ON IIR Order 2 Coefficients 1 0 0 0 0 0"})
+    {
+        std::ofstream(path) << config << '\n';
+        FilterEngine engine;
+        engine.initialize(48000, 2, 2, 2, 3, frames, path.wstring());
+        std::vector<float> input(frames * 2), output(frames * 2);
+        for (unsigned i = 0; i < input.size(); ++i)
+            input[i] = float(int(i % 17) - 8) / 16;
+        const auto expected = input;
+        engine.process(output.data(), input.data(), frames);
+        check(output == expected, config);
+    }
+}
+
 int wmain(int argc, wchar_t** argv)
 {
     const auto path = argc == 2 ? std::filesystem::absolute(argv[1])
@@ -350,6 +383,7 @@ int wmain(int argc, wchar_t** argv)
     if (!fs::create_directory(dir)) return 4;
     try
     {
+        auditRegressionTests(dir);
         lifetimeTests(fs::absolute(argv[0]).parent_path() / "EqualizerAPO.dll");
         concurrentLogging(dir / "test.log");
         jamesTests(dir / "james");

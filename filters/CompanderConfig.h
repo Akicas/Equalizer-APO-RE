@@ -32,7 +32,7 @@ struct CompanderConfig
             auto sep = token.find(L':');
             if (sep == token.npos)
                 return;
-            b = {number(token.substr(0, sep), 0, 20, 20000), number(token.substr(sep + 1), 0, -24, 24)};
+            b = {number(token.substr(0, sep), 0, 20, 20000), number(token.substr(sep + 1), 0, -1.2, 1.2)};
             if (!b.first)
                 return;
         }

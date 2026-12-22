@@ -32,10 +32,10 @@ class LoudnessCorrectionFilter : public IFilter
 public:
 	struct FilterParameters
 	{
-		bool state;
-		float referenceLevel;
-		float referenceOffset;
-		float attenuation;
+		bool state = false;
+		float referenceLevel = 0;
+		float referenceOffset = 0;
+		float attenuation = 1;
 		std::vector<char> serialize()
 		{
 			ParameterArchive archive; // possibility to get string from name of variable: std::string name=NAME(on);
@@ -86,25 +86,27 @@ private:
 	void upDateBiquadCoefficients(const double& freq, const double& bandwidthOrQOrS, const double& dbGain, bool highshelf);
 	bool upDateNeutral();
 
-	void* _parameterUpdateThreadHandle;
+	void stopUpdateThread();
+	void* _parameterUpdateThreadHandle = NULL;
 	static unsigned long __stdcall parameterUpdateThread(void* parameter);
-	void* _stopParameterUpdateThreadEvent;
-	void* _parameterchangedEvent;
+	void* _stopParameterUpdateThreadEvent = NULL;
+	void* _parameterchangedEvent = NULL;
 	CRITICAL_SECTION _parameterUpdateSection;
 
 	FilterParameters _parameters;
-	size_t _channelCount;
-	float _sampleRate;
-	double _attFactor;
+	size_t _channelCount = 0;
+	float _sampleRate = 0;
+	double _attFactor = 1.0;
+	double _attFactorUpdate = 1.0;
 	std::vector<BiQuad> _lowShelfBiquads;
 	std::vector<BiQuad> _highShelfBiquads;
 
-	bool _neutral;
-	bool _neutralUpDate;
-	double _tempResult;
-	double _aLS[4];
-	double _a0LS;
-	double _aHS[4];
-	double _a0HS;
+	bool _neutral = true;
+	bool _neutralUpDate = true;
+	double _tempResult = 0;
+	double _aLS[4] = {};
+	double _a0LS = 1;
+	double _aHS[4] = {};
+	double _a0HS = 1;
 };
 #pragma AVRT_VTABLES_END

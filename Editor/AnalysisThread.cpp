@@ -138,6 +138,7 @@ void AnalysisThread::run()
 		QElapsedTimer timer;
 		timer.start();
 
+		if (!device) continue;
 		unsigned channelCount = device->getChannelCount();
 		if (channelMask != 0 && channelMask != device->getChannelMask())
 		{
@@ -195,6 +196,7 @@ void AnalysisThread::run()
 
 			if (planForward != NULL)
 				fftwf_destroy_plan(planForward);
+			fftwf_make_planner_thread_safe();
 			planForward = fftwf_plan_dft_r2c_1d(frameCount, timeData, freqData, FFTW_ESTIMATE);
 		}
 

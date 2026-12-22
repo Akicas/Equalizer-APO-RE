@@ -18,6 +18,7 @@
 */
 
 #include "stdafx.h"
+#include <cmath>
 #include "helpers/MemoryHelper.h"
 #include "IIRFilter.h"
 
@@ -27,14 +28,23 @@ using namespace std;
 
 IIRFilter::IIRFilter(const vector<double>& coefficients)
 {
-	order = (unsigned)coefficients.size() / 2 - 1;
+	order = 0;
+	b0 = 1.0;
+	a = b = x = y = NULL;
+	if (coefficients.size() < 2)
+		return;
+
+	const double a0 = coefficients[coefficients.size() / 2];
+	if (a0 == 0.0 || !std::isfinite(a0))
+		return;
+
+	b0 = coefficients[0] / a0;
+	order = (unsigned)(coefficients.size() / 2 - 1);
+	if (!order)
+		return;
+
 	a = (double*)MemoryHelper::alloc(order * sizeof(double));
 	b = (double*)MemoryHelper::alloc(order * sizeof(double));
-	x = NULL;
-	y = NULL;
-
-	double a0 = coefficients[order + 1];
-	b0 = coefficients[0] / a0;
 	for (unsigned i = 0; i < order; i++)
 	{
 		b[i] = coefficients[i + 1] / a0;
@@ -62,6 +72,10 @@ vector<wstring> IIRFilter::initialize(float sampleRate, unsigned maxFrameCount, 
 	if (y != NULL)
 		MemoryHelper::free(y);
 
+	x = y = NULL;
+	if (!order || !channelCount)
+		return channelNames;
+
 	x = (double*)MemoryHelper::alloc(order * channelCount * sizeof(double));
 	y = (double*)MemoryHelper::alloc(order * channelCount * sizeof(double));
 	memset(x, 0, order * channelCount * sizeof(double));
@@ -77,6 +91,13 @@ void IIRFilter::process(float** output, float** input, unsigned frameCount)
 	{
 		float* inputChannel = input[i];
 		float* outputChannel = output[i];
+
+		if (!order)
+		{
+			for (unsigned j = 0; j < frameCount; ++j)
+				outputChannel[j] = (float)(b0 * inputChannel[j]);
+			continue;
+		}
 
 		unsigned channelOffset = i * order;
 		double* xo = x + channelOffset;

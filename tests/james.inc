@@ -6,14 +6,22 @@ static void jamesTests(const fs::path &dir)
     fs::create_directory(dir);
     fs::copy(fs::path(__FILE__).parent_path().parent_path() / "examples/liveprog", dir,
              fs::copy_options::overwrite_existing);
-    auto run = [&](string config, bool capture = false, unsigned channels = 2, float right = -1.f) {
+    auto run = [&](string config, bool capture = false, unsigned channels = 2, float right = -1.f,
+                   unsigned rate = 48000, bool antiPhase = false) {
         ofstream(dir / (capture ? "capture_config.txt" : "playback_config.txt")) << config << "\n";
         FilterEngine engine;
         engine.setDeviceInfo(capture, true, L"Test", L"", L"", L"");
-        engine.initialize(48000, channels, channels, channels, channels == 2 ? 3 : 4, 256, dir.wstring());
+        engine.initialize(rate, channels, channels, channels, channels == 2 ? 3 : 4, 256, dir.wstring());
         vector<float> data(24000 * channels);
         for (unsigned i = 0; i < 24000; i++)
         {
+            if (antiPhase)
+            {
+                double wave = sin(i * .13);
+                data[i * 2] = float(.2 * wave);
+                data[i * 2 + 1] = float(-.19 * wave);
+                continue;
+            }
             data[i * channels] =
                 float(.1 * cos(i * .13) * (config.find("Compander") != string::npos && i < 15000 ? .001 : 1.));
             if (channels == 2)
@@ -102,7 +110,7 @@ static void jamesTests(const fs::path &dir)
     }
     for (bool bypass : {false, true})
     {
-        ofstream(dir / "playback_config.txt") << "SoundstageWideness: Level=90\n";
+        ofstream(dir / "playback_config.txt") << "SoundstageWideness: Level=75\n";
         FilterEngine engine;
         engine.setPassThrough(bypass);
         engine.initialize(48000, 6, 6, 6, 63, 256, dir.wstring());
@@ -145,11 +153,22 @@ static void jamesTests(const fs::path &dir)
         return sum;
     };
     string width = "SoundstageWideness: Level=";
-    double neutral = energy(run(width + "50")), wide = energy(run(width + "90"));
-    fprintf(stderr, "width %g %g %g\n", energy(dry), neutral, wide);
-    check(energy(run(width + "0")) < 1e-6 && abs(neutral / energy(dry) - 1) < .1 && wide > neutral, "width");
-    check(run(width + "90", true) == dry, "capture width");
-    auto center = run(width + "90", false, 2, 1);
+    double narrow = energy(run(width + "30")), neutral = energy(run(width + "50")), wide = energy(run(width + "75"));
+    check(narrow > 0 && narrow < neutral && neutral < wide && abs(neutral / energy(dry) - 1) < .1, "width");
+    for (int level : {30, 75})
+    {
+        string endpoint = width + to_string(level);
+        for (float right : {0.f, 1.f})
+        {
+            auto clamped = run(width + (level == 30 ? "0" : "100"), false, 2, right);
+            check(clamped == run(endpoint, false, 2, right) && energy(clamped) > 0, "width clamp");
+        }
+        auto antiPhase = run(endpoint, false, 2, -.95f, 48000, true);
+        for (float sample : antiPhase)
+            check(abs(sample) < 1.f, "bounded anti-phase width");
+    }
+    check(run(width + "75", true) == dry, "capture width");
+    auto center = run(width + "75", false, 2, 1);
     for (size_t i = 0; i < center.size(); i += 2)
         check(abs(center[i] - center[i + 1]) < 1e-5, "center");
     string comp = "Compander: Granularity=2";
@@ -160,24 +179,25 @@ static void jamesTests(const fs::path &dir)
           "compander config");
     for (int r = 1; r <= 3; r++)
         check(energy(run(comp + " TFResolution=" + to_string(r))) > 0, "TF resolution");
+    string points = " Points=\"95:1.0;200:1.0;400:1.0;800:1.0;1600:1.0;3400:1.0;7500:1.0\"";
+    check(energy(run(comp + " TFResolution=3" + points, true, 2, -1.f, 16000)) > 0, "16 kHz Gammatone");
     vector<vector<float>> granularities;
     for (int g = 0; g <= 4; ++g)
     {
-        auto response = run("Compander: TFResolution=3 Granularity=" + to_string(g) +
-                            " Points=\"95:6;200:6;400:6;800:6;1600:6;3400:6;7500:6\"");
+        auto response = run("Compander: TFResolution=3 Granularity=" + to_string(g) + points);
         check(find(granularities.begin(), granularities.end(), response) == granularities.end(),
               "distinct gammatone rates");
         granularities.push_back(std::move(response));
     }
     auto flat = energy(run(comp));
-    auto boost = energy(run(comp + " Points=\"95:6;200:6;400:6;800:6;1600:6;3400:6;7500:6\""));
+    auto boost = energy(run(comp + points));
     fprintf(stderr, "comp %g %g\n", flat, boost);
     check(flat > 0 && boost > flat * 1.1 && energy(run(comp, true, 1)) > 0, "compander");
     vector<float> ir(128);
     ir[0] = ir[3] = .8f;
     ir[5] = ir[6] = .1f;
     writeIR(dir / "four.wav", 4, 48000, ir);
-    string chain = "Convolution: Mode=TrueStereo File=four.wav\n" + comp + "\n" + gainLine + "0\"\n" + width + "90";
+    string chain = "Convolution: Mode=TrueStereo File=four.wav\n" + comp + "\n" + gainLine + "0\"\n" + width + "75";
     for (unsigned rate : {44100, 48000, 96000, 192000})
         for (unsigned channels : {1, 2, 6, 8})
             for (bool capture : {false, true})

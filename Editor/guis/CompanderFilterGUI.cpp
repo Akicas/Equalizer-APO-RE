@@ -1,4 +1,5 @@
 #include "CompanderFilterGUI.h"
+#include <QSignalBlocker>
 #include "filters/CompanderConfig.h"
 #include "ui_CompanderFilterGUI.h"
 
@@ -35,18 +36,23 @@ CompanderFilterGUI::CompanderFilterGUI(QString text, QString path)
     resolution = selector(4, tr("TF resolution"),
         {tr("0 — STFT"), tr("1 — CWT"), tr("2 — CWT-STFT"), tr("3 — Time-Domain Gammatone")}, c.resolution);
     grid->addWidget(new QLabel(tr("Frequency (Hz)")), 2, 0);
-    grid->addWidget(new QLabel(tr("Gain (dB)")), 3, 0);
+    grid->addWidget(new QLabel(tr("Ratio (-1.2..1.2)")), 3, 0);
     for (int i = 0; i < 7; i++)
     {
         freq[i] = spin(2, i + 1, 20, 20000, c.freq[i], 1);
         freq[i]->setSingleStep(1);
-        gain[i] = spin(3, i + 1, -24, 24, c.gain[i], 2);
+        gain[i] = spin(3, i + 1, -1.2, 1.2, c.gain[i], 2);
+        gain[i]->setSingleStep(0.05);
     }
     auto reset = new QPushButton(tr("Reset to Flat"));
     grid->addWidget(reset, 1, 6, 1, 2);
     connect(reset, &QPushButton::clicked, this, [this] {
         for (auto box : gain)
+        {
+            QSignalBlocker blocker(box);
             box->setValue(0);
+        }
+        emit updateModel();
     });
 }
 void CompanderFilterGUI::store(QString &command, QString &parameters)

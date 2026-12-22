@@ -21,34 +21,51 @@
 #include "VolumeController.h"
 #include <mmdeviceapi.h>
 
+#include <wrl/client.h>
+
 VolumeController::VolumeController()
 {
-	HRESULT hr;
-	CoInitialize(NULL);
-	IMMDeviceEnumerator* deviceEnumerator = NULL;
-	hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), NULL, CLSCTX_INPROC_SERVER, __uuidof(IMMDeviceEnumerator), (LPVOID*)&deviceEnumerator);
-	IMMDevice* defaultDevice = NULL;
+	const HRESULT coHr = CoInitialize(NULL);
+	_comInitialized = coHr == S_OK || coHr == S_FALSE;
+	if (!_comInitialized && coHr != RPC_E_CHANGED_MODE)
+		return;
 
-	hr = deviceEnumerator->GetDefaultAudioEndpoint(eRender, eMultimedia,  &defaultDevice);
-	deviceEnumerator->Release();
-	deviceEnumerator = NULL;
+	Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
+	if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&enumerator))) || !enumerator)
+		return;
 
-	_endpointVolume = NULL;
-	hr = defaultDevice->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_INPROC_SERVER, NULL, (LPVOID*)&_endpointVolume);
-	defaultDevice->Release();
-	defaultDevice = NULL;
-	float inkrement;
-	_endpointVolume->GetVolumeRange(&_minVol, &_maxVol, &inkrement);
+	Microsoft::WRL::ComPtr<IMMDevice> device;
+	if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eMultimedia, &device)) || !device)
+		return;
+
+	Microsoft::WRL::ComPtr<IAudioEndpointVolume> endpoint;
+	if (FAILED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_INPROC_SERVER, NULL,
+		reinterpret_cast<void**>(endpoint.GetAddressOf()))) || !endpoint)
+		return;
+
+	float increment;
+	if (SUCCEEDED(endpoint->GetVolumeRange(&_minVol, &_maxVol, &increment)))
+		_endpointVolume = endpoint.Detach();
+}
+
+VolumeController::~VolumeController()
+{
+	if (_endpointVolume)
+		_endpointVolume->Release();
+	if (_comInitialized)
+		CoUninitialize();
 }
 
 HRESULT VolumeController::getVolume(float& currentVolume)
 {
+	if (!_endpointVolume) return E_FAIL;
 	HRESULT res = _endpointVolume->GetMasterVolumeLevel(&currentVolume);
 	return res;
 }
 
 HRESULT VolumeController::setVolume(float volume)
 {
+	if (!_endpointVolume) return E_FAIL;
 	volume = fmin(volume, _maxVol);
 	volume = fmax(volume, _minVol);
 	return _endpointVolume->SetMasterVolumeLevel(volume, NULL);

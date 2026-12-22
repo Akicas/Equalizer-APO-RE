@@ -35,7 +35,7 @@ ReceiveThread::~ReceiveThread()
 
 void ReceiveThread::stop()
 {
-	if (pipeName != L"")
+	if (running.load() && !stopSent.exchange(true))
 	{
 		HANDLE pipe = CreateFileW((L"\\\\.\\pipe\\" + pipeName).c_str(), GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
 		if (pipe == INVALID_HANDLE_VALUE)
@@ -50,7 +50,6 @@ void ReceiveThread::stop()
 			FlushFileBuffers(pipe);
 			CloseHandle(pipe);
 		}
-		pipeName = L"";
 	}
 
 	if (thread.joinable())
@@ -86,6 +85,9 @@ void ReceiveThread::run()
 				throw ReceiveException(L"Could not create named pipe: " + StringHelper::getSystemErrorString(GetLastError()));
 			SCOPE_EXIT{CloseHandle(pipe);};
 
+			if (stopSent.load())
+				break;
+
 			bool connected = ConnectNamedPipe(pipe, NULL);
 			if (!connected)
 				connected = GetLastError() == ERROR_PIPE_CONNECTED;
@@ -115,5 +117,5 @@ void ReceiveThread::run()
 		caughtException = e;
 		cond.notify_all();
 	}
-	pipeName = L"";
+	running = false;
 }

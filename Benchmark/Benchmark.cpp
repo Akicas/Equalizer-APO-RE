@@ -26,6 +26,8 @@
 #define _USE_MATH_DEFINES
 #include <cmath>
 #include <string>
+#include <vector>
+#include <climits>
 #define ENABLE_SNDFILE_WINDOWS_PROTOTYPES 1
 #include <sndfile.h>
 #include <tclap/CmdLine.h>
@@ -109,7 +111,9 @@ int wmain(int argc, wchar_t** wideArgs)
 		unsigned channelMask;
 		unsigned frameCount;
 		float length;
-		float* buf;
+		std::vector<float> buf;
+		if (batchsizeArg.getValue() == 0)
+			return 2;
 
 		if (REVISION == 0)
 			printf("Benchmark %d.%d\n", MAJOR, MINOR);
@@ -135,17 +139,22 @@ int wmain(int argc, wchar_t** wideArgs)
 				return 1;
 			}
 
+			if (info.samplerate <= 0 || info.channels <= 0 || info.frames <= 0 || info.frames > UINT_MAX)
+			{
+				sf_close(inFile);
+				return 2;
+			}
 			sampleRate = info.samplerate;
 			channelCount = info.channels;
 			channelMask = 0;
 			frameCount = (unsigned)info.frames;
 			length = float(frameCount) / sampleRate;
 
-			buf = new float[frameCount * channelCount];
+			buf.resize(size_t(frameCount) * channelCount);
 
 			sf_count_t numRead = 0;
 			while (numRead < frameCount)
-				numRead += sf_readf_float(inFile, buf + numRead * channelCount, frameCount - numRead);
+				numRead += sf_readf_float(inFile, buf.data() + numRead * channelCount, frameCount - numRead);
 
 			sf_close(inFile);
 			inFile = NULL;
@@ -162,15 +171,18 @@ int wmain(int argc, wchar_t** wideArgs)
 			float sweepTo = toArg.getValue();
 			float sweepDiff = sweepTo - sweepFrom;
 			length = lengthArg.getValue();
-			frameCount = (unsigned)(length * sampleRate);
+			const double frames = length * sampleRate;
+			if (!sampleRate || !channelCount || !(frames >= 1 && frames <= UINT_MAX))
+				return 2;
+			frameCount = (unsigned)frames;
 
 			printf("No input file given, so generating linear sine sweep from %g to %g Hz over %g seconds\n", sweepFrom, sweepTo, length);
 
 			PrecisionTimer timer;
 			timer.start();
 
-			buf = new float[frameCount * channelCount];
-			for (unsigned i = 0; i < frameCount; i++)
+			buf.resize(size_t(frameCount) * channelCount);
+			for (size_t i = 0; i < frameCount; i++)
 			{
 				double t = i * 1.0 / sampleRate;
 				float s = (float)sin(((sweepFrom + sweepDiff * (t / length) / 2) * t) * 2 * M_PI);
@@ -185,9 +197,7 @@ int wmain(int argc, wchar_t** wideArgs)
 
 		unsigned batchsize = batchsizeArg.getValue();
 
-		float* buf2 = new float[frameCount * channelCount];
-		for (unsigned i = 0; i < frameCount * channelCount; i++)
-			buf2[i] = 0.0f;
+		std::vector<float> buf2(buf.size());
 
 		PrecisionTimer timer;
 		timer.start();
@@ -207,24 +217,24 @@ int wmain(int argc, wchar_t** wideArgs)
 
 			timer.start();
 
-			for (unsigned i = 0; i < frameCount; i += batchsize)
+			for (size_t i = 0; i < frameCount; i += batchsize)
 			{
-				engine.process(buf2 + i * channelCount, buf + i * channelCount, min(batchsize, frameCount - i));
+				engine.process(buf2.data() + i * channelCount, buf.data() + i * channelCount, min(batchsize, frameCount - (unsigned)i));
 			}
 
 			double time = timer.stop();
 
-			printf("%d samples processed in %f seconds\n", frameCount * channelCount, time);
+			printf("%zu samples processed in %f seconds\n", buf.size(), time);
 			printf("This is equivalent to %.2f%% CPU load (one core) when processing in real time\n", 100.0f * time / length);
 
-			unsigned clipCount = 0;
+			size_t clipCount = 0;
 			float max = 0;
-			for (unsigned i = 0; i < frameCount * channelCount; i++)
+			for (size_t i = 0; i < buf.size(); i++)
 			{
 				float f = fabs(buf2[i]);
 				if (!_finite(f))
 				{
-					fprintf(stderr, "Non-finite sample at %u\n", i);
+					fprintf(stderr, "Non-finite sample at %zu\n", i);
 					return 1;
 				}
 				if (f > max)
@@ -235,7 +245,7 @@ int wmain(int argc, wchar_t** wideArgs)
 
 			printf("Max output level: %f (%f dB)", max, log10(max) * 20.0f);
 			if (clipCount > 0)
-				printf(" (%d samples clipped!)", clipCount);
+				printf(" (%zu samples clipped!)", clipCount);
 			printf("\n");
 
 			wstring output = StringHelper::toWString(outputArg.getValue(), CP_UTF8);
@@ -261,13 +271,10 @@ int wmain(int argc, wchar_t** wideArgs)
 
 			sf_count_t numWritten = 0;
 			while (numWritten < frameCount)
-				numWritten += sf_writef_float(outFile, buf2 + numWritten * channelCount, frameCount - numWritten);
+				numWritten += sf_writef_float(outFile, buf2.data() + numWritten * channelCount, frameCount - numWritten);
 
 			sf_close(outFile);
 			outFile = NULL;
-
-			delete[] buf;
-			delete[] buf2;
 		}
 
 		if (!noPauseArg.getValue())

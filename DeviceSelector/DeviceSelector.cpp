@@ -90,7 +90,7 @@ DeviceSelector::DeviceSelector(QWidget* parent)
 
 	// workaround for Qt 6 to not initially have scrollbars despite correct dialog size
 	ui.deviceTreeWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	QTimer::singleShot(0, [&] {ui.deviceTreeWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded); });
+	QTimer::singleShot(0, this, [this] {ui.deviceTreeWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded); });
 
 	bool fixedAudioDG = !DeviceAPOInfo::checkProtectedAudioDG(true);
 	bool fixedRegistration = !DeviceAPOInfo::checkAPORegistration(true);

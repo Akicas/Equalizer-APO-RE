@@ -24,6 +24,7 @@
 #include <aclapi.h>
 #include <authz.h>
 
+#include "ScopeGuard.h"
 #include "StringHelper.h"
 #include "RegistryHelper.h"
 
@@ -227,46 +228,26 @@ void RegistryHelper::writeDWORDValue(wstring key, wstring valuename, unsigned lo
 
 void RegistryHelper::writeMultiValue(wstring key, wstring valuename, wstring value)
 {
-	HKEY keyHandle = openKey(key, KEY_SET_VALUE | KEY_WOW64_64KEY);
-
-	wchar_t* data = new wchar_t[value.size() + 2];
-	value._Copy_s(data, (value.size() + 2) * sizeof(wchar_t), value.size());
-	data[value.size()] = L'\0';
-	data[value.size() + 1] = L'\0';
-
-	LSTATUS status = RegSetValueExW(keyHandle, valuename.c_str(), 0, REG_MULTI_SZ, (const BYTE*)data, (DWORD)((value.size() + 2) * sizeof(wchar_t)));
-
-	delete[] data;
-
-	RegCloseKey(keyHandle);
-
-	if (status != ERROR_SUCCESS)
-		throw RegistryException(L"Error while writing to registry value " + key + L"\\" + valuename + L": " + StringHelper::getSystemErrorString(status));
+	writeMultiValue(key, valuename, vector<wstring>{value});
 }
 
 void RegistryHelper::writeMultiValue(wstring key, wstring valuename, vector<wstring> values)
 {
-	HKEY keyHandle = openKey(key, KEY_SET_VALUE | KEY_WOW64_64KEY);
-
-	size_t size = 1;
-	for (wstring value : values)
+	size_t size = values.empty() ? 2 : 1;
+	for (const auto& value : values)
 		size += value.size() + 1;
 
-	wchar_t* data = new wchar_t[size];
+	vector<wchar_t> data(size);
 	size_t offset = 0;
-	for (wstring value : values)
+	for (const auto& value : values)
 	{
-		value._Copy_s(data + offset, size * sizeof(wchar_t), value.size());
-		offset += value.size();
-		data[offset++] = L'\0';
+		memcpy(data.data() + offset, value.data(), value.size() * sizeof(wchar_t));
+		offset += value.size() + 1;
 	}
-	data[offset] = L'\0';
 
-	LSTATUS status = RegSetValueExW(keyHandle, valuename.c_str(), 0, REG_MULTI_SZ, (const BYTE*)data, (DWORD)(size * sizeof(wchar_t)));
-
-	delete[] data;
-
-	RegCloseKey(keyHandle);
+	HKEY keyHandle = openKey(key, KEY_SET_VALUE | KEY_WOW64_64KEY);
+	SCOPE_EXIT{RegCloseKey(keyHandle);};
+	LSTATUS status = RegSetValueExW(keyHandle, valuename.c_str(), 0, REG_MULTI_SZ, (const BYTE*)data.data(), (DWORD)(size * sizeof(wchar_t)));
 
 	if (status != ERROR_SUCCESS)
 		throw RegistryException(L"Error while writing to registry value " + key + L"\\" + valuename + L": " + StringHelper::getSystemErrorString(status));
@@ -310,11 +291,15 @@ void RegistryHelper::deleteKey(wstring key)
 void RegistryHelper::makeWritable(wstring key)
 {
 	HKEY keyHandle = openKey(key, READ_CONTROL | WRITE_DAC | KEY_WOW64_64KEY);
+	SCOPE_EXIT{RegCloseKey(keyHandle);};
 
 	DWORD descriptorSize = 0;
 	RegGetKeySecurity(keyHandle, DACL_SECURITY_INFORMATION, NULL, &descriptorSize);
 
 	PSECURITY_DESCRIPTOR oldSd = (PSECURITY_DESCRIPTOR)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, descriptorSize);
+	if (!oldSd)
+		throw RegistryException(L"Could not allocate security descriptor");
+	SCOPE_EXIT{HeapFree(GetProcessHeap(), 0, oldSd);};
 	LSTATUS status = RegGetKeySecurity(keyHandle, DACL_SECURITY_INFORMATION, oldSd, &descriptorSize);
 	if (status != ERROR_SUCCESS)
 		throw RegistryException(L"Error while getting security information for registry key " + key + L": " + StringHelper::getSystemErrorString(status));
@@ -329,6 +314,7 @@ void RegistryHelper::makeWritable(wstring key)
 	if (!AllocateAndInitializeSid(&authority, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
 		0, 0, 0, 0, 0, 0, &sid))
 		throw RegistryException(L"Error in AllocateAndInitializeSid while ensuring writability");
+	SCOPE_EXIT{FreeSid(sid);};
 
 	EXPLICIT_ACCESS ea;
 	ea.grfAccessPermissions = KEY_ALL_ACCESS;
@@ -341,10 +327,12 @@ void RegistryHelper::makeWritable(wstring key)
 	PACL acl = NULL;
 	if (ERROR_SUCCESS != SetEntriesInAcl(1, &ea, oldAcl, &acl))
 		throw RegistryException(L"Error in SetEntriesInAcl while ensuring writability");
+	SCOPE_EXIT{LocalFree(acl);};
 
 	PSECURITY_DESCRIPTOR sd = (PSECURITY_DESCRIPTOR)LocalAlloc(LPTR, SECURITY_DESCRIPTOR_MIN_LENGTH);
 	if (NULL == sd)
 		throw RegistryException(L"Error in LocalAlloc while ensuring writability");
+	SCOPE_EXIT{LocalFree(sd);};
 
 	if (!InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION))
 		throw RegistryException(L"Error in InitializeSecurityDescriptor while ensuring writability");
@@ -355,11 +343,6 @@ void RegistryHelper::makeWritable(wstring key)
 	status = RegSetKeySecurity(keyHandle, DACL_SECURITY_INFORMATION, sd);
 	if (status != ERROR_SUCCESS)
 		throw RegistryException(L"Error while setting security information for registry key " + key + L": " + StringHelper::getSystemErrorString(status));
-
-	FreeSid(sid);
-	LocalFree(acl);
-	HeapFree(GetProcessHeap(), 0, oldSd);
-	LocalFree(sd);
 }
 
 void RegistryHelper::takeOwnership(wstring key)
@@ -367,6 +350,7 @@ void RegistryHelper::takeOwnership(wstring key)
 	HANDLE tokenHandle;
 	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tokenHandle))
 		throw RegistryException(L"Error in OpenProcessToken while taking ownership");
+	SCOPE_EXIT{CloseHandle(tokenHandle);};
 
 	LUID luid;
 	if (!LookupPrivilegeValue(NULL, SE_TAKE_OWNERSHIP_NAME, &luid))
@@ -377,14 +361,19 @@ void RegistryHelper::takeOwnership(wstring key)
 	tp.Privileges[0].Luid = luid;
 	tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
 
-	if (!AdjustTokenPrivileges(tokenHandle, FALSE, &tp, sizeof(TOKEN_PRIVILEGES), NULL, NULL))
+	TOKEN_PRIVILEGES previous{};
+	DWORD length;
+	if (!AdjustTokenPrivileges(tokenHandle, FALSE, &tp, sizeof(previous), &previous, &length) || GetLastError() == ERROR_NOT_ALL_ASSIGNED)
 		throw RegistryException(L"Error in AdjustTokenPrivileges while taking ownership");
+	SCOPE_EXIT{AdjustTokenPrivileges(tokenHandle, FALSE, &previous, 0, NULL, NULL);};
 
 	HKEY keyHandle = openKey(key, WRITE_OWNER | KEY_WOW64_64KEY);
+	SCOPE_EXIT{RegCloseKey(keyHandle);};
 
 	PSECURITY_DESCRIPTOR sd = (PSECURITY_DESCRIPTOR)LocalAlloc(LPTR, SECURITY_DESCRIPTOR_MIN_LENGTH);
 	if (NULL == sd)
 		throw RegistryException(L"Error in SetPrivilege while taking ownership");
+	SCOPE_EXIT{LocalFree(sd);};
 
 	if (!InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION))
 		throw RegistryException(L"Error in InitializeSecurityDescriptor while taking ownership");
@@ -394,6 +383,7 @@ void RegistryHelper::takeOwnership(wstring key)
 	if (!AllocateAndInitializeSid(&authority, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
 		0, 0, 0, 0, 0, 0, &sid))
 		throw RegistryException(L"Error in AllocateAndInitializeSid while taking ownership");
+	SCOPE_EXIT{FreeSid(sid);};
 
 	if (!SetSecurityDescriptorOwner(sd, sid, FALSE))
 		throw RegistryException(L"Error in SetSecurityDescriptorOwner while taking ownership");
@@ -401,14 +391,6 @@ void RegistryHelper::takeOwnership(wstring key)
 	LSTATUS status = RegSetKeySecurity(keyHandle, OWNER_SECURITY_INFORMATION, sd);
 	if (status != ERROR_SUCCESS)
 		throw RegistryException(L"Error while setting security information for registry key " + key + L": " + StringHelper::getSystemErrorString(status));
-
-	tp.Privileges[0].Attributes = 0;
-
-	if (!AdjustTokenPrivileges(tokenHandle, FALSE, &tp, sizeof(TOKEN_PRIVILEGES), NULL, NULL))
-		throw RegistryException(L"Error in AdjustTokenPrivileges while taking ownership");
-
-	FreeSid(sid);
-	LocalFree(sd);
 }
 
 ACCESS_MASK RegistryHelper::getFileAccessForUser(std::wstring path, unsigned long rid)
@@ -419,20 +401,24 @@ ACCESS_MASK RegistryHelper::getFileAccessForUser(std::wstring path, unsigned lon
 	if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | OWNER_SECURITY_INFORMATION
 		| GROUP_SECURITY_INFORMATION, NULL, NULL, NULL, NULL, &sd) != ERROR_SUCCESS)
 		throw RegistryException(L"Error in GetNamedSecurityInfoW while getting file access");
+	SCOPE_EXIT{LocalFree(sd);};
 
 	AUTHZ_RESOURCE_MANAGER_HANDLE manager;
 	if (!AuthzInitializeResourceManager(AUTHZ_RM_FLAG_NO_AUDIT, NULL, NULL, NULL, NULL, &manager))
 		throw RegistryException(L"Error in AuthzInitializeResourceManager while getting file access");
+	SCOPE_EXIT{AuthzFreeResourceManager(manager);};
 
 	PSID sid = NULL;
 	SID_IDENTIFIER_AUTHORITY authority = SECURITY_NT_AUTHORITY;
 	if (!AllocateAndInitializeSid(&authority, 1, rid, 0, 0, 0, 0, 0, 0, 0, &sid))
 		throw RegistryException(L"Error in AllocateAndInitializeSid while getting file access");
+	SCOPE_EXIT{FreeSid(sid);};
 
 	LUID unusedId = {0};
 	AUTHZ_CLIENT_CONTEXT_HANDLE context;
 	if (!AuthzInitializeContextFromSid(0, sid, manager, NULL, unusedId, NULL, &context))
 		throw RegistryException(L"Error in AuthzInitializeContextFromSid while getting file access");
+	SCOPE_EXIT{AuthzFreeContext(context);};
 
 	AUTHZ_ACCESS_REQUEST request = {0};
 
@@ -453,11 +439,6 @@ ACCESS_MASK RegistryHelper::getFileAccessForUser(std::wstring path, unsigned lon
 		throw RegistryException(L"Error in AuthzAccessCheck while getting file access");
 
 	result = *reply.GrantedAccessMask;
-
-	AuthzFreeContext(context);
-	FreeSid(sid);
-	AuthzFreeResourceManager(manager);
-	LocalFree(sd);
 
 	return result;
 }
@@ -538,7 +519,9 @@ void RegistryHelper::saveToFile(wstring key, vector<wstring> valuenames, wstring
 		throw RegistryException(L"Error while opening file " + filepath + L" for writing");
 
 	stream << L"Windows Registry Editor Version 5.00\n" << endl;
-	stream << L"[HKEY_LOCAL_MACHINE\\" << key << L"]" << endl;
+	if (_wcsnicmp(key.c_str(), L"HKEY_", 5) != 0)
+		key = L"HKEY_LOCAL_MACHINE\\" + key;
+	stream << L"[" << key << L"]" << endl;
 	for (vector<wstring>::iterator it = valuenames.begin(); it != valuenames.end(); it++)
 	{
 		wstring& valuename = *it;
@@ -582,8 +565,7 @@ bool RegistryHelper::isWindowsVersionAtLeast(unsigned major, unsigned minor)
 		}
 	}
 
-	// this will only work for major and minor up to 99
-	DWORD compareVersion = ((major / 10) << 20) + ((major % 10) << 16) + ((minor / 10) << 4) + (minor % 10);
+	DWORD compareVersion = (major << 16) | (minor & 0xFFFF);
 
 	return windowsVersion >= compareVersion;
 }

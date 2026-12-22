@@ -280,7 +280,7 @@ void FilterTable::setLines(const QString& configPath, const QList<QString>& line
 	for (QString prefLine : prefLines)
 	{
 		int index = prefLine.indexOf(':');
-		int lineNumber;
+		int lineNumber = 0;
 		if (index != -1)
 			lineNumber = prefLine.left(index).toInt();
 

@@ -68,7 +68,7 @@ DeviceTestDialog::DeviceTestDialog(QWidget* parent)
 
 	// workaround for Qt 6 to not initially have scrollbars despite correct dialog size
 	ui.deviceTreeWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	QTimer::singleShot(0, [&] {ui.deviceTreeWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded); });
+	QTimer::singleShot(0, this, [this] {ui.deviceTreeWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded); });
 
 	QVariantAnimation* animation = new QVariantAnimation(this);
 	connect(animation, &QVariantAnimation::valueChanged, this, &DeviceTestDialog::animateIcon);
@@ -149,7 +149,10 @@ void DeviceTestDialog::addDevices(std::vector<std::shared_ptr<DeviceAPOInfo>>& d
 void DeviceTestDialog::closeEvent(QCloseEvent* event)
 {
 	if (thread != nullptr)
+	{
 		thread->terminate();
+		thread->wait(3000);
+	}
 }
 
 void DeviceTestDialog::log(const QString& message)

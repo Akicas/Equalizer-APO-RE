@@ -117,7 +117,7 @@ void LiveprogFilterGUI::refresh()
         int decimals = 0;
         for (double value : {p.step, p.initial, p.current})
         {
-            auto text = QString::number(value, 'f', 4);
+            auto text = QString::number(value, 'f', 6);
             while (text.endsWith('0')) text.chop(1);
             decimals = qMax(decimals, int(text.size() - text.indexOf('.') - 1));
         }
@@ -146,7 +146,7 @@ void LiveprogFilterGUI::collect()
 void LiveprogFilterGUI::store(QString &command, QString &parameters)
 {
     command = "Liveprog";
-    parameters = "File=\"" + file->text() + "\"";
+    parameters = "File=\"" + file->text().trimmed() + "\"";
     if (!params.isEmpty())
         parameters += " Params=\"" + params + "\"";
 }

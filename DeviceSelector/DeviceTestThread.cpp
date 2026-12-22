@@ -88,7 +88,10 @@ void DeviceTestThread::run()
 		ReceiveThread thread(pipeName);
 
 		RegistryHelper::writeValue(APP_REGPATH, L"DeviceTestPipeName", pipeName);
-		SCOPE_EXIT{RegistryHelper::deleteValue(APP_REGPATH, L"DeviceTestPipeName"); };
+		SCOPE_EXIT{
+			try { RegistryHelper::deleteValue(APP_REGPATH, L"DeviceTestPipeName"); }
+			catch (const RegistryException&) {}
+		};
 
 		for (QString deviceGuid : remainingDevices)
 		{
@@ -132,7 +135,7 @@ void DeviceTestThread::run()
 				if (testInfo == infoMap.end())
 				{
 					emit logError(tr("Received unknown device GUID %1.").arg(deviceGuid));
-					return;
+					continue;
 				}
 
 				TestResult& result = testInfo->currentResult;

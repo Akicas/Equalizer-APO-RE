@@ -27,10 +27,14 @@ class VolumeController
 {
 public:
 	VolumeController();
+	~VolumeController();
+	VolumeController(const VolumeController&) = delete;
+	VolumeController& operator=(const VolumeController&) = delete;
 	HRESULT getVolume(float& currentVolume);
 	HRESULT setVolume(float volume);
 private:
-	IAudioEndpointVolume* _endpointVolume;
-	float _minVol;
-	float _maxVol;
+	IAudioEndpointVolume* _endpointVolume = nullptr;
+	bool _comInitialized = false;
+	float _minVol = 0.0f;
+	float _maxVol = 0.0f;
 };

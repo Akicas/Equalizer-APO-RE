@@ -32,6 +32,8 @@ bool ConfigProfile::ensureDualConfigFiles(const wstring& dir, bool useRegistry)
 		auto path = root(dir, capture, useRegistry);
 		if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES)
 			continue;
+		std::error_code ec;
+		filesystem::create_directories(filesystem::path(path).parent_path(), ec);
 		auto legacy = filesystem::path(dir) / L"config.txt";
 		if (!capture && GetFileAttributesW(legacy.c_str()) != INVALID_FILE_ATTRIBUTES)
 		{

@@ -161,7 +161,7 @@ void FilterEngine::initialize(float sampleRate, unsigned inputChannelCount, unsi
 	inputSlice.resize(realChannelCount);
 	outputSlice.resize(outputChannelCount);
 	this->transitionCounter = 0;
-	this->transitionLength = (unsigned)(sampleRate / 100);
+	this->transitionLength = (std::max)(1u, (unsigned)(sampleRate / 100));
 
 	unsigned deviceChannelCount;
 	if (capture)
@@ -360,10 +360,14 @@ void FilterEngine::loadConfigFile(const wstring& path)
 			addFilters(newFilters);
 	}
 
+	bool firstLine = true;
 	while (inputStream.good())
 	{
 		string encodedLine;
 		getline(inputStream, encodedLine);
+		if (firstLine && encodedLine.compare(0, 3, "\xEF\xBB\xBF") == 0)
+			encodedLine.erase(0, 3);
+		firstLine = false;
 		if (encodedLine.size() > 0 && encodedLine[encodedLine.size() - 1] == '\r')
 			encodedLine.resize(encodedLine.size() - 1);
 
@@ -389,7 +393,7 @@ void FilterEngine::loadConfigFile(const wstring& path)
 				{
 					newFilters = factory->createFilter(path, key, value);
 				}
-				catch (exception e)
+				catch (const exception& e)
 				{
 					LogF(L"%S", e.what());
 				}

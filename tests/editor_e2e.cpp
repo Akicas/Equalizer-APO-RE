@@ -2,6 +2,9 @@
 #include "EditorSettings.h"
 #include "guis/ConvolutionFilterGUIFactory.h"
 #include <QAction>
+#include "guis/CompanderFilterGUI.h"
+#include <QDoubleSpinBox>
+#include <QPushButton>
 #include <QApplication>
 #include <QTemporaryDir>
 #include <QTabWidget>
@@ -30,12 +33,13 @@ int editorSelfTest()
 	if (!stale.open(QIODevice::WriteOnly)) return 10;
 	stale.close();
 	editorSettings(EDITOR_REGPATH).setValue("openFiles", QStringList{stale.fileName()});
+	editorSettings(EDITOR_REGPATH).setValue("selectedChannelMask", 63);
 	QDir dir(temp.path());
 	auto read = [&](QString name) {
 		QFile file(dir.filePath(name));
 		return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 	};
-	QByteArray chain = "Convolution: Mode=TrueStereo File=four.wav\n"
+	QByteArray chain = "\xEF\xBB\xBF" "Convolution: Mode=TrueStereo File=four.wav\n"
 		"Compander: Granularity=2\nLiveprog: File=test.eel\nSoundstageWideness: Level=70";
 	QFile legacy(dir.filePath("config.txt")), script(dir.filePath("test.eel"));
 	if (!legacy.open(QIODevice::WriteOnly) || legacy.write(chain) != chain.size() ||
@@ -51,6 +55,24 @@ int editorSelfTest()
 	if (QProcess::execute(qEnvironmentVariable("SystemRoot") + "/System32/icacls.exe",
 		{QDir::toNativeSeparators(dir.filePath("four.wav")), "/grant", "*S-1-5-19:R"}) != 0) return 16;
 
+	{
+		CompanderFilterGUI gui("", "");
+		QList<QDoubleSpinBox*> gains;
+		for (auto box : gui.findChildren<QDoubleSpinBox*>())
+			if (box->minimum() == -1.2 && box->maximum() == 1.2 && box->singleStep() == 0.05)
+			{
+				gains.append(box);
+				box->setValue(1.0);
+			}
+		auto reset = gui.findChild<QPushButton*>();
+		if (!reset || gains.size() != 7) return 18;
+		int updates = 0;
+		QObject::connect(&gui, &IFilterGUI::updateModel, [&] { ++updates; });
+		reset->click();
+		if (updates != 1) return 19;
+		for (auto box : gains)
+			if (box->value() != 0) return 20;
+	}
 	QByteArray saved;
 	for (int pass = 0; pass < 2; ++pass)
 	{
@@ -86,9 +108,12 @@ int editorSelfTest()
 			qApp->processEvents();
 			if (index && !peak->text().isEmpty()) return 15;
 			if (tabs->currentIndex() != index) return 6;
+			auto profile = tabs->widget(index)->findChild<FilterTable*>();
+			if (!profile || profile->getSelectedChannelMask() != (index ? 0 : 63)) return 21;
 			save->trigger();
 		}
 		auto result = read("playback_config.txt");
+		if (!result.startsWith("Convolution:")) return 17;
 		for (auto token : {"Convolution:", "TrueStereo", "four.wav", "Compander:", "Liveprog:", "test.eel", "SoundstageWideness:", "70"})
 			if (!result.contains(token)) return 7;
 		if ((!pass && result == chain) || (pass && result != saved) || read("config.txt") != chain || read("capture_config.txt").contains("four.wav")) return 8;

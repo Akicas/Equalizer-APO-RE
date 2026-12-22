@@ -70,6 +70,7 @@ void ServiceHelper::restartService(const wstring& serviceName)
 
 	// all services should be stopped now, so start them again
 
+	timer.start();
 	for (auto it = services.rbegin(); it != services.rend(); it++)
 	{
 		shared_ptr<Service> service = *it;
@@ -102,7 +103,7 @@ Service::Service(SC_HANDLE scManager, const std::wstring& serviceName, bool allo
 	DWORD desiredAccess = SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS;
 	if (allowEnumerate)
 		desiredAccess |= SERVICE_ENUMERATE_DEPENDENTS;
-	serviceHandle = OpenServiceW(scManager, serviceName.c_str(), SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS | SERVICE_ENUMERATE_DEPENDENTS);
+	serviceHandle = OpenServiceW(scManager, serviceName.c_str(), desiredAccess);
 	if (serviceHandle == NULL)
 		fail(L"OpenService", GetLastError());
 }
@@ -129,7 +130,7 @@ DWORD Service::getState()
 
 void Service::start()
 {
-	if (!StartServiceW(serviceHandle, 0, NULL))
+	if (!StartServiceW(serviceHandle, 0, NULL) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING)
 		fail(L"StartService", GetLastError());
 }
 

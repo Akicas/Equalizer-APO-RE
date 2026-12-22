@@ -42,10 +42,12 @@ vector<wstring> DelayFilter::initialize(float sampleRate, unsigned maxFrameCount
 
 	channelCount = (unsigned)channelNames.size();
 
-	if (isMs)
-		bufferLength = (unsigned)(sampleRate * delay / 1000.0 + 0.5);
-	else
-		bufferLength = (unsigned)(delay + 0.5);
+	delay = fmax(0.0, delay);
+	const double rawSamples = isMs ? sampleRate * delay / 1000.0 + 0.5 : delay + 0.5;
+	const double limit = fmin(double(UINT_MAX), fmax(1.0, double(sampleRate) * 60.0));
+	bufferLength = (unsigned)fmin(rawSamples, limit);
+	if (!bufferLength || !channelCount)
+		return channelNames;
 
 	buffers = (float**)MemoryHelper::alloc(sizeof(float*) * channelCount);
 
@@ -63,6 +65,14 @@ vector<wstring> DelayFilter::initialize(float sampleRate, unsigned maxFrameCount
 #pragma AVRT_CODE_BEGIN
 void DelayFilter::process(float** output, float** input, unsigned frameCount)
 {
+	if (!buffers || !bufferLength)
+	{
+		for (unsigned i = 0; i < channelCount; ++i)
+			if (output[i] != input[i])
+				memcpy(output[i], input[i], frameCount * sizeof(float));
+		return;
+	}
+
 	for (unsigned i = 0; i < channelCount; i++)
 	{
 		float* inputChannel = input[i];
