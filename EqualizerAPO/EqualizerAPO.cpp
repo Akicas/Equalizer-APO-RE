@@ -91,6 +91,11 @@ HRESULT EqualizerAPO::GetLatency(HNSTIME* pTime)
 	if (childAPO)
 		childAPO->GetLatency(pTime);
 
+	const unsigned algoFrames = engine.getAlgorithmicLatency();
+	const float sr = engine.getSampleRate();
+	if (algoFrames && sr > 0.0f)
+		*pTime += static_cast<HNSTIME>((static_cast<double>(algoFrames) * 10000000.0 / sr) + 0.5);
+
 	return S_OK;
 }
 

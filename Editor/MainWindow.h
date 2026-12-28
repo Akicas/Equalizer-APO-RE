@@ -40,6 +40,7 @@ namespace Ui {
 class MainWindow;
 }
 
+class QScrollArea;
 class MainWindow : public QMainWindow
 {
 	Q_OBJECT
@@ -97,6 +98,7 @@ private:
 	FilterTable* addTab(QString title, QString tooltip, QString configPath, QList<QString> lines);
 	void getDeviceAndChannelMask(std::shared_ptr<AbstractAPOInfo>* selectedDevice, int* channelMask, bool input);
 	bool askForClose(int tabIndex);
+	void recordDiskState(QScrollArea* scrollArea, const QString& path);
 	void loadPreferences();
 	void savePreferences();
 	void updateRecentFiles();

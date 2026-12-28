@@ -9,6 +9,11 @@
 #include <QTemporaryDir>
 #include <QTabWidget>
 #include <QFile>
+#include <QPointer>
+#include <QCheckBox>
+#include <QTimer>
+#include <QMessageBox>
+#include <QEventLoop>
 #include <QProcess>
 #include <sndfile.h>
 
@@ -118,6 +123,63 @@ int editorSelfTest()
 			if (!result.contains(token)) return 7;
 		if ((!pass && result == chain) || (pass && result != saved) || read("config.txt") != chain || read("capture_config.txt").contains("four.wav")) return 8;
 		saved = result;
+		if (!pass) continue;
+
+		auto write = [&](QString name, QByteArray data) {
+			QFile file(dir.filePath(name));
+			return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+		};
+		auto instant = window.findChild<QCheckBox*>("instantMode");
+		if (!instant || !write("closed.txt", "Liveprog: File=test.eel\n")) return 22;
+		instant->setChecked(true);
+		window.load(dir.filePath("closed.txt"));
+		QPointer<QWidget> oldPage = tabs->currentWidget();
+		auto live = tabs->widget(0)->findChild<FilterTable*>();
+		int changes = 0;
+		auto connection = QObject::connect(live, &FilterTable::linesChanged, [&] { ++changes; });
+		tabs->tabCloseRequested(tabs->currentIndex());
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		if (oldPage || tabs->count() != 2) return 23;
+		if (!write("closed.txt", "Preamp: -18 dB") ||
+			!write("test.eel", "desc: changed\n@sample\nspl0 *= 0.25;\n")) return 24;
+		QEventLoop loop;
+		QTimer::singleShot(650, &loop, &QEventLoop::quit);
+		loop.exec();
+		QObject::disconnect(connection);
+		if (!changes || read("closed.txt") != "Preamp: -18 dB") return 25;
+
+		instant->setChecked(false);
+		if (!write("dirty.txt", "Preamp: -1 dB")) return 26;
+		window.load(dir.filePath("dirty.txt"));
+		auto dirty = tabs->currentWidget()->findChild<FilterTable*>();
+		auto path = dirty->getConfigPath();
+		dirty->setLines(path, {"Preamp: -8 dB"});
+		dirty->linesChanged();
+		auto marked = [&] { return tabs->tabText(tabs->currentIndex()).endsWith('*'); };
+		if (!marked()) return 27;
+		QTimer::singleShot(0, [] {
+			if (auto dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+				dialog->button(QMessageBox::Cancel)->click();
+		});
+		tabs->tabCloseRequested(tabs->currentIndex());
+		if (tabs->count() != 3 || !marked()) return 33;
+		tabs->setTabText(2, "dirty.txt");
+		dirty->linesChanged();
+		if (!marked()) return 34;
+		HANDLE lock = CreateFileW(path.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+			OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+		if (lock == INVALID_HANDLE_VALUE) return 28;
+		save->trigger();
+		CloseHandle(lock);
+		if (!marked() || read("dirty.txt") != "Preamp: -1 dB") return 29;
+
+		if (!write("capture_config.txt", "Preamp: -17 dB\n# external")) return 30;
+		instant->setChecked(true);
+		if (marked() || tabs->tabText(1).endsWith('*') || !read("dirty.txt").contains("-8") ||
+			read("capture_config.txt") != "Preamp: -17 dB\n# external") return 31;
+		capture->linesChanged();
+		if (!tabs->tabText(1).endsWith('*') || read("capture_config.txt") != "Preamp: -17 dB\n# external")
+			return 32;
 	}
 	return 0;
 }

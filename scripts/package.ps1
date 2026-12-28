@@ -15,6 +15,7 @@ try {
     $qt = Find-EapoQt
     $dump = (Get-Item "$vc\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Sort-Object FullName -Descending)[0].FullName
     $crt = (Get-Item "$vc\Redist\MSVC\14.*\x64\Microsoft.VC*.CRT" | Sort-Object FullName -Descending)[0].FullName
+    $artifacts = 'EqualizerAPO-RE-x64-Setup.exe','EqualizerAPO-RE-x64-Portable.zip','SHA256SUMS.txt'
     $dist = Join-Path $PWD dist
     if (Test-Path -LiteralPath $dist) {
         if ((Get-Item -LiteralPath $dist).LinkType) { throw 'Refusing linked dist' }
@@ -66,7 +67,7 @@ try {
     if (!$SkipInstaller) {
         Get-ChildItem $dist -File -Recurse | ForEach-Object {
             $rel = $_.FullName.Substring($dist.Length + 1)
-            if (!$rel.StartsWith('config\')) { 'Delete /REBOOTOK "$INSTDIR\' + $rel + '"' }
+            if ($rel -notin $artifacts -and !$rel.StartsWith('config\')) { 'Delete /REBOOTOK "$INSTDIR\' + $rel + '"' }
         } | Set-Content build/uninstall-files.nsh -Encoding ascii
         Get-ChildItem $dist -Directory -Recurse |
             Sort-Object { $_.FullName.Split('\').Count } -Descending | ForEach-Object {
@@ -84,7 +85,7 @@ try {
     $setup = "$dist\EqualizerAPO-RE-x64-Setup.exe"
     $portable = "$dist\EqualizerAPO-RE-x64-Portable.zip"
     if (!$SkipPortable) {
-        $payload = Get-ChildItem $dist -Exclude '*-Setup.exe','*.zip'
+        $payload = Get-ChildItem $dist | Where-Object { $_.Name -notin $artifacts }
         Compress-Archive -LiteralPath $payload.FullName -DestinationPath $portable
     }
     $sums = foreach ($file in $setup, $portable) {

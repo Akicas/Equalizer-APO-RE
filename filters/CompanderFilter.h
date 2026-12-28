@@ -8,6 +8,8 @@ class CompanderFilter : public JamesFilter
     void setup(void *) override;
 
   public:
+    unsigned getWarmupFrames() const override;
+    unsigned getAlgorithmicLatency() const override;
     explicit CompanderFilter(CompanderConfig c)
         : JamesFilter(CompressorProcess, CompressorDestructor), config(std::move(c))
     {

@@ -28,10 +28,12 @@ VSTPluginFilter::VSTPluginFilter(std::shared_ptr<VSTPluginLibrary> library, std:
 	: library(library), chunkData(chunkData), paramMap(paramMap)
 {
 	libPath = library->getLibPath();
+	crashMessage = L"The VST plugin crashed during audio processing: " + libPath;
 }
 
 VSTPluginFilter::~VSTPluginFilter()
 {
+	LogHelper::flushAsync();
 	cleanup();
 }
 
@@ -172,11 +174,8 @@ void VSTPluginFilter::process(float** output, float** input, unsigned frameCount
 	}
 	__except (EXCEPTION_EXECUTE_HANDLER)
 	{
-		if (reportCrash)
-		{
-			LogF(L"The VST plugin %s crashed during audio processing.", libPath.c_str());
-			reportCrash = false;
-		}
+		skipProcessing = true;
+		LogHelper::logAsync(__FILE__, __LINE__, this, crashMessage.c_str());
 
 		for (unsigned i = 0; i < channelCount; i++)
 			memcpy(output[i], input[i], frameCount * sizeof(float));

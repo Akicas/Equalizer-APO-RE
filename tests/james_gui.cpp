@@ -8,7 +8,7 @@
 #include "guis/SoundstageWidenessFilterGUIFactory.h"
 #include <QtWidgets>
 #include <memory>
-static bool checkChinese(const QLocale &locale)
+static bool checkChinese(const QLocale &locale, const QTemporaryDir &scripts)
 {
     QLocale::setDefault(locale);
     QTranslator qt, editor, selector;
@@ -50,7 +50,7 @@ static bool checkChinese(const QLocale &locale)
     for (auto combo : comp.findChildren<QComboBox *>())
         for (int i = 0; i < combo->count(); ++i) labels << combo->itemText(i);
     if (!labels.contains("4 — 极细") || !labels.contains("3 — 时域伽马通滤波器")) return false;
-    LiveprogFilterGUI live("File=\"liveprog/gain_balance.eel\"", QDir::current().filePath("playback_config.txt"));
+    LiveprogFilterGUI live("File=\"gain_balance.eel\"", scripts.filePath("playback_config.txt"));
     SoundstageWidenessFilterGUI width("", "");
     return mode && mode->itemText(0) == "自动（四声道 → 真立体声）"
         && hasLabel(convolution, "四声道顺序") && hasLabel(comp, "时频分辨率")
@@ -74,6 +74,26 @@ int main(int argc, char **argv)
     for (auto label : missing.findChildren<QLabel *>())
         red |= label->text() == "Script file not found" && label->styleSheet().contains("#d64545");
     if (!red) return 21;
+    QTemporaryDir scripts;
+    const QByteArray valid = "gain_db:0<-60,12,0.1>Gain\nbalance:0<-1,1,0.01>Balance\n"
+                             "@init\namp=10^(gain_db/20);\n@sample\nspl0*=amp*(1-balance);spl1*=amp;\n";
+    auto create = [&](QString name, QByteArray code, QString acl) {
+        QFile file(scripts.filePath(name));
+        if (!file.open(QIODevice::WriteOnly) || file.write(code) != code.size()) return false;
+        file.close();
+        return QProcess::execute("icacls.exe", {QDir::toNativeSeparators(file.fileName()), acl, "*S-1-5-19:R"}) == 0;
+    };
+    if (!scripts.isValid() || !create("gain_balance.eel", valid, "/grant")
+        || !create("denied.eel", valid, "/deny")
+        || !create("broken.eel", "@init\n0;\n@sample\nspl0=;\n", "/grant")) return 22;
+    auto warning = [&](QString name, QString text) {
+        LiveprogFilterGUI gui("File=" + name, scripts.filePath("playback_config.txt"));
+        for (auto label : gui.findChildren<QLabel *>())
+            if (label->text() == text && label->styleSheet().contains("#d64545")) return true;
+        return false;
+    };
+    if (!warning("denied.eel", "Audio service cannot read this script. Copy it to the config folder.")) return 23;
+    if (!warning("broken.eel", "Syntax error at @sample section")) return 24;
     CompanderFilterGUIFactory comp;
     LiveprogFilterGUIFactory live;
     SoundstageWidenessFilterGUIFactory width;
@@ -83,10 +103,10 @@ int main(int argc, char **argv)
         auto item = factory->createFilterTemplates().first();
         if (item.getPath() != QStringList{"JamesDSP"})
             return 1;
-        factory->startOfFile(QDir::current().filePath("playback_config.txt"));
+        factory->startOfFile(scripts.filePath("playback_config.txt"));
         QString command = item.getLine().section(':', 0, 0), params = item.getLine().section(':', 1);
         if (factory == &live)
-            params = "File=\"liveprog/gain_balance.eel\" Params=\"balance=0.2\"";
+            params = "File=\"gain_balance.eel\" Params=\"balance=0.2\"";
         std::unique_ptr<IFilterGUI> gui(factory->createFilterGUI(command, params));
         if (!gui)
             return 2;
@@ -125,7 +145,7 @@ int main(int argc, char **argv)
     }
     for (const auto &locale : {QLocale(QLocale::Chinese, QLocale::SimplifiedChineseScript, QLocale::China),
                                QLocale(QLocale::Chinese, QLocale::China), QLocale("zh"), QLocale("zh_CN")})
-        if (!checkChinese(locale))
+        if (!checkChinese(locale, scripts))
         {
             qCritical() << "Chinese localization failed for" << locale;
             return 9;

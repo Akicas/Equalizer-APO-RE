@@ -6,6 +6,9 @@ Name "Equalizer APO RE x64"
 OutFile "..\dist\EqualizerAPO-RE-x64-Setup.exe"
 InstallDir "$PROGRAMFILES64\EqualizerAPO RE"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\EqualizerAPO RE"
+!define PRE_MIX_CLSID "{EACD2258-FCAC-4FF4-B36D-419E924A6D79}"
+!define POST_MIX_CLSID "{EC1CC9CE-FAED-4822-828A-82A81A6F018F}"
+!define AUDIO_REGKEY "SOFTWARE\Microsoft\Windows\CurrentVersion\Audio"
 RequestExecutionLevel admin
 !define MUI_DIRECTORYPAGE_TEXT_TOP "$(DirectoryHelp)"
 !insertmacro MUI_PAGE_DIRECTORY
@@ -79,7 +82,7 @@ Section
   !insertmacro RenameAndDelete msvcp140_codecvt_ids.dll
   !insertmacro RenameAndDelete concrt140.dll
   !insertmacro RenameAndDelete vccorlib140.dll
-  File /r /x config /x EqualizerAPO-RE-x64-Setup.exe "..\dist\*"
+  File /r /x config /x EqualizerAPO-RE-x64-Setup.exe /x EqualizerAPO-RE-x64-Portable.zip /x SHA256SUMS.txt "..\dist\*"
   SetOutPath "$INSTDIR\config"
   SetOverwrite off
   IfFileExists "$OUTDIR\playback_config.txt" templates
@@ -119,7 +122,26 @@ templates:
   ${EndIf}
   WriteRegStr HKLM "SOFTWARE\EqualizerAPO" "ConfigPath" "$INSTDIR\config"
   WriteRegStr HKLM "SOFTWARE\EqualizerAPO" "InstallPath" "$INSTDIR"
-  WriteRegDWORD HKLM "SOFTWARE\Microsoft\Windows\CurrentVersion\Audio" "DisableProtectedAudioDG" 1
+  ClearErrors
+  ReadRegDWORD $0 HKLM "${UNINSTALL_KEY}" "PrevDisableProtectedAudioDGSaved"
+  ${If} ${Errors}
+  ${OrIf} $0 != 1
+    ClearErrors
+    ReadRegDWORD $0 HKLM "${AUDIO_REGKEY}" "DisableProtectedAudioDG"
+    ${If} ${Errors}
+      ClearErrors
+      WriteRegDWORD HKLM "${UNINSTALL_KEY}" "PrevDisableProtectedAudioDGExisted" 0
+    ${Else}
+      WriteRegDWORD HKLM "${UNINSTALL_KEY}" "PrevDisableProtectedAudioDGExisted" 1
+      WriteRegDWORD HKLM "${UNINSTALL_KEY}" "PrevDisableProtectedAudioDGValue" $0
+    ${EndIf}
+    IfErrors 0 +2
+      Abort "Cannot save DisableProtectedAudioDG"
+    WriteRegDWORD HKLM "${UNINSTALL_KEY}" "PrevDisableProtectedAudioDGSaved" 1
+    IfErrors 0 +2
+      Abort "Cannot save DisableProtectedAudioDG"
+  ${EndIf}
+  WriteRegDWORD HKLM "${AUDIO_REGKEY}" "DisableProtectedAudioDG" 1
   WriteUninstaller "$INSTDIR\Uninstall-RE.exe"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "Equalizer APO RE"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "1.4.2"
@@ -133,41 +155,167 @@ templates:
   CreateShortcut "$SMPROGRAMS\Equalizer APO RE\Uninstall.lnk" "$INSTDIR\Uninstall-RE.exe"
 SectionEnd
 
+# Stack in/out. Scratch registers $0 through $3.
+Function un.NormalizePath
+  Pop $0
+  StrCpy $1 $0 1
+  StrCpy $2 $0 1 -1
+  ${If} $1 == '"'
+  ${AndIf} $2 == '"'
+    StrCpy $0 $0 -1 1
+  ${EndIf}
+  StrCmp $0 "" invalid
+  StrCpy $1 ""
+  StrCpy $2 0
+nextChar:
+  StrCpy $3 $0 1 $2
+  StrCmp $3 "" resolve
+  StrCmp $3 "/" 0 +2
+    StrCpy $3 "\"
+  StrCpy $1 "$1$3"
+  IntOp $2 $2 + 1
+  Goto nextChar
+resolve:
+  System::Call 'kernel32::ExpandEnvironmentStringsW(w r1, w .r0, i ${NSIS_MAX_STRLEN}) i.r2'
+  IntCmp $2 0 invalid invalid
+  IntCmp $2 ${NSIS_MAX_STRLEN} invalid +1 invalid
+  StrCpy $1 $0
+  System::Call 'kernel32::GetFullPathNameW(w r1, i ${NSIS_MAX_STRLEN}, w .r0, p 0) i.r2'
+  IntCmp $2 0 invalid invalid
+  IntCmp $2 ${NSIS_MAX_STRLEN} invalid trimSlash invalid
+trimSlash:
+  StrCpy $3 $0 1 -1
+  StrCmp $3 "\" 0 done
+  StrCpy $0 $0 -1
+  Goto trimSlash
+invalid:
+  StrCpy $0 ""
+done:
+  Push $0
+FunctionEnd
+
+Function un.IsAudiosrvRunning
+  StrCpy $3 0
+  System::Call 'advapi32::OpenSCManagerW(p 0, p 0, i 1) p.r0'
+  StrCmp $0 0 done
+  System::Call 'advapi32::OpenServiceW(p r0, w "Audiosrv", i 4) p.r1'
+  StrCmp $1 0 closeManager
+  System::Alloc 28
+  Pop $2
+  StrCmp $2 0 closeService
+  System::Call 'advapi32::QueryServiceStatus(p r1, p r2) i.r4'
+  StrCmp $4 0 freeStatus
+  System::Call '*$2(i, i .r4)'
+  StrCmp $4 4 0 freeStatus
+  StrCpy $3 1
+freeStatus:
+  System::Free $2
+closeService:
+  System::Call 'advapi32::CloseServiceHandle(p r1)'
+closeManager:
+  System::Call 'advapi32::CloseServiceHandle(p r0)'
+done:
+  Push $3
+FunctionEnd
+
 Section "un.Equalizer APO RE"
   SectionIn RO
   SetRegView 64
   SetShellVarContext all
   SetOutPath "$INSTDIR"
-  ExecWait '"$INSTDIR\DeviceSelector.exe" /u' $0
-  nsExec::ExecToLog '"$SYSDIR\net.exe" stop Audiosrv /y'
-  Pop $0
-  Sleep 1000
+  StrCpy $R4 0
+  ReadRegStr $R0 HKLM "SOFTWARE\Classes\CLSID\${PRE_MIX_CLSID}\InprocServer32" ""
+  ReadRegStr $R1 HKLM "SOFTWARE\Classes\CLSID\${POST_MIX_CLSID}\InprocServer32" ""
+  Push $R0
+  Call un.NormalizePath
+  Pop $R0
+  Push $R1
+  Call un.NormalizePath
+  Pop $R1
+  Push "$INSTDIR\EqualizerAPO.dll"
+  Call un.NormalizePath
+  Pop $R2
+  StrCmp $R2 "" foreign
+  StrCmp $R0 $R2 0 foreign
+  StrCmp $R1 $R2 0 foreign
+  Call un.IsAudiosrvRunning
+  Pop $R4
   ClearErrors
-  ${DisableX64FSRedirection}
-  ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$INSTDIR\EqualizerAPO.dll"' $0
-  ${EnableX64FSRedirection}
+  ExecWait '"$INSTDIR\DeviceSelector.exe" /u' $0
   ${If} ${Errors}
   ${OrIf} $0 != 0
-    DetailPrint "$(un.UnregistrationFailed)"
+    DetailPrint "DeviceSelector /u failed (exit $0)"
   ${EndIf}
-  ReadRegStr $1 HKLM "SOFTWARE\EqualizerAPO" "ConfigPath"
-  ${If} $1 == "$INSTDIR\config"
+  ${If} $R4 == 1
+    nsExec::ExecToLog '"$SYSDIR\net.exe" stop Audiosrv /y'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "Audiosrv stop returned $0"
+    ${EndIf}
+    Sleep 1000
+  ${EndIf}
+  ${DisableX64FSRedirection}
+  ClearErrors
+  ExecWait '"$SYSDIR\regsvr32.exe" /s /u "$INSTDIR\EqualizerAPO.dll"' $0
+  ${If} ${Errors}
+  ${OrIf} $0 != 0
+    DetailPrint "$(un.UnregistrationFailed) (exit $0)"
+  ${EndIf}
+  ${EnableX64FSRedirection}
+  ClearErrors
+  ReadRegDWORD $0 HKLM "${UNINSTALL_KEY}" "PrevDisableProtectedAudioDGSaved"
+  ${IfNot} ${Errors}
+  ${AndIf} $0 == 1
+    ClearErrors
+    ReadRegDWORD $0 HKLM "${UNINSTALL_KEY}" "PrevDisableProtectedAudioDGExisted"
+    IfErrors cleanup
+    ${If} $0 == 1
+      ReadRegDWORD $0 HKLM "${UNINSTALL_KEY}" "PrevDisableProtectedAudioDGValue"
+      IfErrors cleanup
+      WriteRegDWORD HKLM "${AUDIO_REGKEY}" "DisableProtectedAudioDG" $0
+    ${ElseIf} $0 == 0
+      DeleteRegValue HKLM "${AUDIO_REGKEY}" "DisableProtectedAudioDG"
+    ${EndIf}
+  ${EndIf}
+  Goto cleanup
+foreign:
+  DetailPrint "APO ownership mismatch. Skipping DeviceSelector /u, Audiosrv stop/start, regsvr32 /u and DisableProtectedAudioDG changes."
+cleanup:
+  ReadRegStr $0 HKLM "SOFTWARE\EqualizerAPO" "ConfigPath"
+  Push $0
+  Call un.NormalizePath
+  Pop $R0
+  Push "$INSTDIR\config"
+  Call un.NormalizePath
+  Pop $R1
+  ${If} $R0 != ""
+  ${AndIf} $R0 == $R1
     DeleteRegValue HKLM "SOFTWARE\EqualizerAPO" "ConfigPath"
   ${EndIf}
-  ReadRegStr $1 HKLM "SOFTWARE\EqualizerAPO" "InstallPath"
-  ${If} $1 == "$INSTDIR"
+  ReadRegStr $0 HKLM "SOFTWARE\EqualizerAPO" "InstallPath"
+  Push $0
+  Call un.NormalizePath
+  Pop $R0
+  Push "$INSTDIR"
+  Call un.NormalizePath
+  Pop $R1
+  ${If} $R0 != ""
+  ${AndIf} $R0 == $R1
     DeleteRegValue HKLM "SOFTWARE\EqualizerAPO" "InstallPath"
   ${EndIf}
   DeleteRegKey HKLM "${UNINSTALL_KEY}"
   !include "..\build\uninstall-files.nsh"
+  Delete /REBOOTOK "$INSTDIR\*.old.*"
   Delete /REBOOTOK "$INSTDIR\Uninstall-RE.exe"
   Delete /REBOOTOK "$SMPROGRAMS\Equalizer APO RE\*.lnk"
   RMDir "$SMPROGRAMS\Equalizer APO RE"
   SetOutPath "$TEMP"
-  nsExec::ExecToLog '"$SYSDIR\net.exe" start Audiosrv'
-  Pop $0
-  ${If} $0 != 0
-    DetailPrint "Audiosrv start returned $0"
+  ${If} $R4 == 1
+    nsExec::ExecToLog '"$SYSDIR\net.exe" start Audiosrv'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "Audiosrv start returned $0"
+    ${EndIf}
   ${EndIf}
 SectionEnd
 

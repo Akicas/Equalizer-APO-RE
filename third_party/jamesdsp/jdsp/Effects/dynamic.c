@@ -928,70 +928,45 @@ void regularSTFT(FFTCompander *cm)
 }
 int FFTCompanderProcessSamples(FFTCompander *cm, const float *inLeft, const float *inRight, unsigned int inSampleCount, float *outL, float *outR)
 {
-	unsigned int outSampleCount, maxOutSampleCount, copyCount;
-	outSampleCount = 0;
-	maxOutSampleCount = inSampleCount;
-
-	while (inSampleCount > 0) {
-		copyCount = min(cm->mInputSamplesNeeded, inSampleCount);
-		float *sampDL = &cm->mInput[0][cm->mInputPos];
-		float *sampDR = &cm->mInput[1][cm->mInputPos];
-		const float *max = inLeft + copyCount;
-		while (inLeft < max)
+	// One hop of initial silence keeps outAvailable == mInputSamplesNeeded
+	// between steps, independent of the host's buffer boundaries.
+	for (unsigned int pos = 0; pos < inSampleCount;)
+	{
+		unsigned int step = min(inSampleCount - pos, cm->mInputSamplesNeeded);
+		float *dstL = cm->mInput[0] + cm->mInputPos;
+		float *dstR = cm->mInput[1] + cm->mInputPos;
+		for (unsigned int i = 0; i < step; ++i)
 		{
-			*sampDL = *inLeft;
-			*sampDR = *inRight;
-			inLeft += 1;
-			inRight += 1;
-			sampDL += 1;
-			sampDR += 1;
+			const float l = inLeft[pos + i];
+			const float r = inRight[pos + i];
+			dstL[i] = isfinite(l) ? l : 0.0f;
+			dstR[i] = isfinite(r) ? r : 0.0f;
 		}
-		inSampleCount -= copyCount;
-		cm->mInputPos = (cm->mInputPos + copyCount) & cm->minus_fftLen;
-		cm->mInputSamplesNeeded -= copyCount;
-		if (cm->mInputSamplesNeeded == 0)
+		cm->mInputPos = (cm->mInputPos + step) & cm->minus_fftLen;
+		cm->mInputSamplesNeeded -= step;
+		if (!cm->mInputSamplesNeeded)
+		{
 			cm->process(cm);
-	}
-	while ((cm->mOutputBufferCount > 0) && (outSampleCount < maxOutSampleCount)) {
-		float *sampD = cm->mOutputBuffer[0];
-		copyCount = min(cm->ovpLen - cm->mOutputReadSampleOffset, maxOutSampleCount - outSampleCount);
-		float *out = sampD + (cm->mOutputReadSampleOffset * 2);
-		float *max = outL + copyCount;
-		while (outL < max)
-		{
-			*outL = *out;
-			out += 1;
-			*outR = *out;
-			out += 1;
-			outL += 1;
-			outR += 1;
-		}
-		outSampleCount += copyCount;
-		cm->mOutputReadSampleOffset += copyCount;
-		if (cm->mOutputReadSampleOffset >= cm->ovpLen)
-		{
-			cm->mOutputBufferCount--;
-			cm->mOutputReadSampleOffset = 0;
-			if (cm->mOutputBufferCount > 0) {
-				unsigned int i;
-				float *moveToEnd = cm->mOutputBuffer[0];
-				// Shift the buffers so that the current one for reading is at index 0
-				for (i = 1; i < MAX_OUTPUT_BUFFERS_DRS; i++)
-					cm->mOutputBuffer[i - 1] = cm->mOutputBuffer[i];
-				cm->mOutputBuffer[MAX_OUTPUT_BUFFERS_DRS - 1] = 0;
-				// Move the previous first buffer to the end (first null pointer)
-				for (i = 0; i < MAX_OUTPUT_BUFFERS_DRS; i++)
-				{
-					if (!cm->mOutputBuffer[i])
-					{
-						cm->mOutputBuffer[i] = moveToEnd;
-						break;
-					}
-				}
+			const float *src = cm->mOutputBuffer[0];
+			for (unsigned int i = 0; i < cm->ovpLen; ++i)
+			{
+				cm->outFifo[0][cm->outWritePos] = *src++;
+				cm->outFifo[1][cm->outWritePos] = *src++;
+				cm->outWritePos = (cm->outWritePos + 1) & (FFTSIZE_DRS - 1);
 			}
+			cm->outAvailable += cm->ovpLen;
+			cm->mOutputBufferCount = cm->mOutputReadSampleOffset = 0;
 		}
+		for (unsigned int i = 0; i < step; ++i)
+		{
+			outL[pos + i] = cm->outFifo[0][cm->outReadPos];
+			outR[pos + i] = cm->outFifo[1][cm->outReadPos];
+			cm->outReadPos = (cm->outReadPos + 1) & (FFTSIZE_DRS - 1);
+		}
+		cm->outAvailable -= step;
+		pos += step;
 	}
-	return outSampleCount;
+	return (int)inSampleCount;
 }
 void FFTCompanderSetavgBW(FFTCompander *cm, double avgBW)
 {
@@ -1148,6 +1123,12 @@ void FFTCompanderInit(FFTCompander *cm, float fs, int tfresolution, unsigned int
 	fhtsinHalfTblFloat(cm->mSineTab, cm->fftLen);
 	for (i = 0; i < MAX_OUTPUT_BUFFERS_DRS; i++)
 		cm->mOutputBuffer[i] = cm->buffer[i];
+	memset(cm->mInput, 0, sizeof(cm->mInput));
+	memset(cm->mOverlapStage2dash, 0, sizeof(cm->mOverlapStage2dash));
+	memset(cm->buffer, 0, sizeof(cm->buffer));
+	memset(cm->outFifo, 0, sizeof(cm->outFifo));
+	cm->outReadPos = 0;
+	cm->outWritePos = cm->outAvailable = tfresolution < 3 ? cm->ovpLen : 0;
 	cm->mInputSamplesNeeded = cm->ovpLen;
 	cm->mInputPos = 0;
 	cm->mOutputBufferCount = 0;
@@ -1729,18 +1710,29 @@ void CompressorSetGain(JamesDSPLib *jdsp, double *freq, double *gains, char cpy)
 				cm->headRoomdB = cm->DREmult[i] * 12.0f;
 	}
 }
+unsigned int CompressorGetLatency(void *p)
+{
+	switch (((JamesDSPLib *)p)->comp.tfresolution)
+	{
+	case 0: return 2048;
+	case 1: return 4096;
+	case 2: return 2560;
+	default: return 0;
+	}
+}
+
+unsigned int CompressorGetWarmupFrames(void *p)
+{
+	return ((JamesDSPLib *)p)->comp.tfresolution == 2 ? 4096 : CompressorGetLatency(p);
+}
+
 void CompressorProcess(JamesDSPLib *jdsp, size_t n)
 {
 	FFTCompander *cm = (FFTCompander *)(&jdsp->comp);
 	if (cm->tfresolution < 3)
 	{
-		unsigned int offset = 0;
-		while (offset < n)
-		{
-			const unsigned int processing = min(n - offset, cm->ovpLen);
-			FFTCompanderProcessSamples(cm, jdsp->tmpBuffer[0] + offset, jdsp->tmpBuffer[1] + offset, processing, jdsp->tmpBuffer[0] + offset, jdsp->tmpBuffer[1] + offset);
-			offset += processing;
-		}
+		FFTCompanderProcessSamples(cm, jdsp->tmpBuffer[0], jdsp->tmpBuffer[1], (unsigned int)n,
+			jdsp->tmpBuffer[0], jdsp->tmpBuffer[1]);
 	}
 	else
 	{
@@ -1752,11 +1744,13 @@ void CompressorProcess(JamesDSPLib *jdsp, size_t n)
 		float *ZimR = ZimL + DYN_BANDS_GAMMATONE;
 		for (smp = 0; smp < n; smp++)
 		{
+			const float inL = isfinite(jdsp->tmpBuffer[0][smp]) ? jdsp->tmpBuffer[0][smp] : 0.0f;
+			const float inR = isfinite(jdsp->tmpBuffer[1][smp]) ? jdsp->tmpBuffer[1][smp] : 0.0f;
 			for (sb = 0; sb < DYN_BANDS_GAMMATONE; sb++)
 			{
-				filter2(&ZreL[sb], &ZimL[sb], &cm->bRe[sb], &cm->aRe[sb], &cm->aIm[sb], jdsp->tmpBuffer[0][smp], &yre, &yim);
+				filter2(&ZreL[sb], &ZimL[sb], &cm->bRe[sb], &cm->aRe[sb], &cm->aIm[sb], inL, &yre, &yim);
 				float leftMag = hypotf(yre, yim);
-				filter2(&ZreR[sb], &ZimR[sb], &cm->bRe[sb], &cm->aRe[sb], &cm->aIm[sb], jdsp->tmpBuffer[1][smp], &yre, &yim);
+				filter2(&ZreR[sb], &ZimR[sb], &cm->bRe[sb], &cm->aRe[sb], &cm->aIm[sb], inR, &yre, &yim);
 				float rightMag = hypotf(yre, yim);
 				float magNormalized = mag2db((leftMag + rightMag) * 0.5f);
 				cm->oldBuf[sb] = cm->oldBuf[sb] + cm->fgt_fac * (magNormalized - cm->oldBuf[sb]);
@@ -1798,8 +1792,8 @@ void CompressorProcess(JamesDSPLib *jdsp, size_t n)
 				cm->c2[sb] += cm->c2step[sb];
 			}
 			cm->overallGain += cm->overallGainstep;
-			float x1 = jdsp->tmpBuffer[0][smp];
-			float x2 = jdsp->tmpBuffer[1][smp];
+			float x1 = inL;
+			float x2 = inR;
 			for (i = 0; i < DYN_BANDS_GAMMATONE - 1; i++)
 			{
 				float y1 = x1 - cm->z1_AL[i] - cm->z2_AL[i];
@@ -1811,8 +1805,33 @@ void CompressorProcess(JamesDSPLib *jdsp, size_t n)
 				cm->z2_AR[i] = cm->z2_AR[i] + cm->c2[i] * cm->z1_AR[i];
 				cm->z1_AR[i] = cm->z1_AR[i] + cm->c1[i] * y2;
 			}
-			jdsp->tmpBuffer[0][smp] = x1 * cm->overallGain;
-			jdsp->tmpBuffer[1][smp] = x2 * cm->overallGain;
+			const float outL = x1 * cm->overallGain;
+			const float outR = x2 * cm->overallGain;
+			if (!isfinite(outL) || !isfinite(outR))
+			{
+				memset(cm->Zre, 0, sizeof(cm->Zre));
+				memset(cm->Zim, 0, sizeof(cm->Zim));
+				memset(cm->diffGain, 0, sizeof(cm->diffGain));
+				memset(cm->z1_AL, 0, sizeof(cm->z1_AL));
+				memset(cm->z2_AL, 0, sizeof(cm->z2_AL));
+				memset(cm->z1_AR, 0, sizeof(cm->z1_AR));
+				memset(cm->z2_AR, 0, sizeof(cm->z2_AR));
+				memset(cm->d0step, 0, sizeof(cm->d0step));
+				memset(cm->d1step, 0, sizeof(cm->d1step));
+				memset(cm->c1step, 0, sizeof(cm->c1step));
+				memset(cm->c2step, 0, sizeof(cm->c2step));
+				cm->overallGainstep = 0.0f;
+				cm->overallGain = 1.0f;
+				for (sb = 0; sb < DYN_BANDS_GAMMATONE; sb++)
+					cm->oldBuf[sb] = -20.0f;
+				jdsp->tmpBuffer[0][smp] = 0.0f;
+				jdsp->tmpBuffer[1][smp] = 0.0f;
+			}
+			else
+			{
+				jdsp->tmpBuffer[0][smp] = outL;
+				jdsp->tmpBuffer[1][smp] = outR;
+			}
 		}
 	}
 }

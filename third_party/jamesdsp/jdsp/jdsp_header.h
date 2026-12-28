@@ -68,6 +68,8 @@ typedef struct str_dynfreqdomain
 	int  mOutputReadSampleOffset;
 	int  mOutputBufferCount; // How many buffers are actually in use
 	unsigned int mInputSamplesNeeded;
+	float outFifo[2][FFTSIZE_DRS];
+	unsigned int outReadPos, outWritePos, outAvailable;
 	float 	*mOutputBuffer[MAX_OUTPUT_BUFFERS_DRS];
 	float buffer[MAX_OUTPUT_BUFFERS_DRS][FFTSIZE_DRS >> 1];
 	unsigned int mInputPos;
@@ -598,6 +600,8 @@ extern void CompressorSetParam(JamesDSPLib *jdsp, float fgt_facT, int granularit
 extern void CompressorSetGain(JamesDSPLib *jdsp, double *freq, double *gains, char cpy);
 extern void CompressorEnable(JamesDSPLib *jdsp, char enable);
 extern void CompressorDisable(JamesDSPLib *jdsp);
+extern unsigned int CompressorGetLatency(void *p);
+extern unsigned int CompressorGetWarmupFrames(void *p);
 extern void CompressorProcess(JamesDSPLib *jdsp, size_t n);
 // Bass boost
 extern void BassBoostEnable(JamesDSPLib *jdsp);
@@ -630,6 +634,7 @@ extern void LiveProgDestructor(JamesDSPLib *jdsp);
 extern int LiveProgStringParser(JamesDSPLib *jdsp, char *eelCode);
 extern void LiveProgEnable(JamesDSPLib *jdsp);
 extern void LiveProgDisable(JamesDSPLib *jdsp);
+extern int LiveProgProcessBudget(JamesDSPLib *jdsp, size_t n, int32_t *budget);
 extern void LiveProgProcess(JamesDSPLib *jdsp, size_t n);
 // DDC
 extern void DDCConstructor(JamesDSPLib *jdsp);

@@ -31,6 +31,8 @@ public:
 	virtual bool supportsCapture() const { return true; }
 	virtual bool supportsPlayback() const { return true; }
 	virtual ~IFilter() {}
+	virtual unsigned getAlgorithmicLatency() const { return 0; }
+	virtual unsigned getWarmupFrames() const { return getAlgorithmicLatency(); }
 
 	// request to get all channel names instead of selection
 	virtual bool getAllChannels() {return false;}

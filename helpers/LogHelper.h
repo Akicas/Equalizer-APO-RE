@@ -31,6 +31,8 @@ class LogHelper
 {
 public:
 	static void log(const char* file, int line, const void* caller, bool trace, const wchar_t* format, ...);
+	static void logAsync(const char* file, int line, const void* caller, const wchar_t* message);
+	static void flushAsync();
 	static void reset();
 	static void set(FILE* fp, bool enableTrace, bool compact, bool useConsoleColors);
 

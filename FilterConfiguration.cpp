@@ -19,6 +19,7 @@
 
 #include "stdafx.h"
 #include <algorithm>
+#include <cmath>
 
 #include "FilterEngine.h"
 #include "helpers/MemoryHelper.h"
@@ -45,7 +46,11 @@ FilterConfiguration::FilterConfiguration(FilterEngine* engine, const vector<Filt
 	filterCount = (unsigned)filterInfos.size();
 	this->filterInfos = (FilterInfo**)MemoryHelper::alloc(filterCount * sizeof(FilterInfo*));
 	for (size_t i = 0; i < filterCount; i++)
+	{
 		this->filterInfos[i] = filterInfos[i];
+		algorithmicLatency += filterInfos[i]->filter->getAlgorithmicLatency();
+		warmupFrames += filterInfos[i]->filter->getWarmupFrames();
+	}
 }
 
 FilterConfiguration::~FilterConfiguration()
@@ -85,7 +90,8 @@ void FilterConfiguration::read(float* input, unsigned frameCount)
 			float* i2 = input + c;\
 			for (size_t i = 0; i < frameCount; i++)\
 			{\
-				sampleChannel[i] = i2[i * ccount];\
+				const float v = i2[i * ccount];\
+				sampleChannel[i] = std::isfinite(v) ? v : 0.0f;\
 			}\
 		}\
 	}
@@ -112,7 +118,8 @@ void FilterConfiguration::read(float* input, unsigned frameCount)
 void FilterConfiguration::read(float** input, unsigned frameCount)
 {
 	for (unsigned c = 0; c < realChannelCount; c++)
-		memcpy(allSamples[c], input[c], frameCount * sizeof(float));
+		for (unsigned i = 0; i < frameCount; ++i)
+			allSamples[c][i] = std::isfinite(input[c][i]) ? input[c][i] : 0.0f;
 }
 
 void FilterConfiguration::process(unsigned frameCount)
@@ -151,23 +158,24 @@ void FilterConfiguration::process(unsigned frameCount)
 	}
 }
 
-unsigned FilterConfiguration::doTransition(FilterConfiguration* nextConfig, unsigned frameCount, unsigned transitionCounter, unsigned transitionLength)
+unsigned FilterConfiguration::doTransition(FilterConfiguration* nextConfig, unsigned frameCount, unsigned transitionCounter, unsigned transitionLength, unsigned startFrame)
 {
 	float** currentSamples = allSamples;
 	float** nextSamples = nextConfig->allSamples;
 
-	for (unsigned f = 0; f < frameCount; f++)
+	unsigned f = startFrame;
+	for (; f < frameCount && transitionCounter < transitionLength; ++f)
 	{
 		float factor = 0.5f * (1.0f - cos(transitionCounter * (float)M_PI / transitionLength));
-		if (transitionCounter >= transitionLength)
-			factor = 1.0f;
-
 		for (unsigned c = 0; c < outputChannelCount; c++)
 			currentSamples[c][f] = currentSamples[c][f] * (1 - factor) + nextSamples[c][f] * factor;
 
 		transitionCounter++;
 	}
 
+	if (f < frameCount)
+		for (unsigned c = 0; c < outputChannelCount; ++c)
+			memcpy(currentSamples[c] + f, nextSamples[c] + f, (frameCount - f) * sizeof(float));
 	return transitionCounter;
 }
 

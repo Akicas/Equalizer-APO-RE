@@ -14,6 +14,7 @@
 #include "helpers/RegistryHelper.h"
 #include <objbase.h>
 #include <thread>
+#include <algorithm>
 
 constexpr unsigned frames = 4800;
 
@@ -78,6 +79,91 @@ static void safety(FilterEngine& engine)
     check(_mm_getcsr() == csr, "planar MXCSR");
     _mm_setcsr(original);
     check(data[0] == 0 && data[1] == 0 && data[2] == 0 && data[3] > 0, "planar sanitizer");
+}
+
+static void copyTests(const fs::path& path)
+{
+    for (unsigned channels : {2u, 6u})
+    {
+        struct Case { const char* expression; float stereo, surround; };
+        for (auto test : {Case{"L=C", 0, .25f}, Case{"L=3", 0, .25f}, Case{"L=0.5*C+R", .125f, .25f},
+                          Case{"L=0.5", .5f, .5f}, Case{"L=R", .125f, .125f}})
+        {
+            std::ofstream(path) << "Copy: " << test.expression << "\n";
+            FilterEngine engine;
+            engine.initialize(48000, channels, channels, channels, 0, 1, path.wstring());
+            float data[6] = {.75f, .125f, .25f};
+            engine.process(data, data, 1);
+            check(data[0] == (channels == 2 ? test.stereo : test.surround), test.expression);
+            float silence[6]{};
+            engine.process(silence, silence, 1);
+            check(silence[0] == (test.stereo == .5f ? .5f : 0.f), "Copy silence");
+        }
+    }
+}
+
+static void atomicReload(const fs::path& dir)
+{
+    fs::create_directory(dir);
+    auto root = dir / "playback_config.txt", include = dir / "gain.txt";
+    std::ofstream(root) << "Preamp: 0 dB\nInclude: gain.txt\n";
+    std::ofstream(include) << "Preamp: -12 dB\n";
+    {
+        HANDLE lock = CreateFileW(include.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        check(lock != INVALID_HANDLE_VALUE, "initial include lock");
+        FilterEngine startup;
+        init(startup, dir, false, true);
+        gain(startup, 0);
+        CloseHandle(lock);
+        for (int i = 0; i < 500 && !startup.getReloadCount(); ++i)
+            Sleep(10);
+        check(startup.getReloadCount() == 1, "initial lock recovery");
+        gain(startup, -12);
+    }
+    FilterEngine engine;
+    init(engine, dir, false, true);
+    auto verify = [&](float expected, bool transitioning = false) {
+        std::vector<float> data(frames * 2, .25f);
+        engine.process(data.data(), data.data(), frames);
+        for (size_t i = transitioning ? 960 : 0; i < data.size(); ++i)
+            check(fabs(data[i] - expected) < 1e-5, "partial reload or wrong gain");
+    };
+    auto wait = [&](unsigned count) {
+        for (int i = 0; i < 500 && engine.getReloadCount() < count; ++i)
+            Sleep(10);
+        check(engine.getReloadCount() == count, "retry timeout or duplicate");
+    };
+    for (unsigned edit = 0; edit < 2; ++edit)
+    {
+        HANDLE file = CreateFileW(include.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        check(file != INVALID_HANDLE_VALUE, "exclusive include lock");
+        if (edit)
+        {
+            const char change[] = "Preamp: -6 dB\n";
+            DWORD bytes;
+            check(WriteFile(file, change, sizeof(change)-1, &bytes, nullptr) && SetEndOfFile(file), "locked edit");
+        }
+        std::ofstream(root, std::ios::app) << "# save\n";
+        for (int i = 0; i < 16; ++i)
+        {
+            Sleep(50);
+            verify(.0627972f);
+        }
+        CloseHandle(file);
+        wait(edit + 1);
+        verify(edit ? .125297f : .0627972f, edit != 0);
+    }
+    std::ofstream(root, std::ios::trunc).close();
+    wait(3);
+    verify(.25f, true);
+    std::ofstream(dir / "capture_config.txt") << "Preamp: -9 dB\n";
+    Sleep(600);
+    check(engine.getReloadCount() == 3, "capture reloaded playback");
+    std::ofstream(root) << "Preamp: -1 dB\n";
+    wait(4);
+    for (int i = 0; i < 20; ++i)
+        std::ofstream(root) << "Preamp: -" << i << " dB\n";
+    Sleep(50); // Destroy while a transition is queued and the watcher may be waiting.
 }
 
 static void profiles(const fs::path& dir)
@@ -341,15 +427,133 @@ static void concurrentLogging(const fs::path& path)
             }
         });
     for (auto& writer : writers) writer.join();
+    for (int i = 0; i < 65; ++i)
+        LogHelper::logAsync(__FILE__, __LINE__, nullptr, L"queued %s");
+    LogHelper::flushAsync();
+    LogHelper::flushAsync();
+    LogHelper::logAsync(__FILE__, __LINE__, nullptr, L"reused");
+    LogHelper::flushAsync();
     LogHelper::set(stderr, false, true, false);
     fclose(file);
     std::ifstream log(path);
     std::string line;
     for (int i = 0; i < 128; ++i)
         check(std::getline(log, line) && line == "entry", "serialized logging");
+    for (int i = 0; i < 64; ++i)
+        check(std::getline(log, line) && line == "queued %s", "async message");
+    check(std::getline(log, line) && line == "Dropped 1 audio diagnostics", "async overflow");
+    check(std::getline(log, line) && line == "reused" && !std::getline(log, line), "async slot reuse");
 }
 
 #include "james.inc"
+#include "filters/BiQuadFilter.h"
+#include "filters/IIRFilter.h"
+
+static void recursiveRecovery(const fs::path &path)
+{
+    static constexpr unsigned n = 2048;
+    auto inject = [](float *left, unsigned stride) {
+        left[32*stride] = NAN;
+        left[64*stride] = INFINITY;
+        left[96*stride] = -INFINITY;
+    };
+    auto verify = [](float *left, float *right, float *reference, unsigned stride) {
+        for (unsigned i = 0; i < n; ++i)
+        {
+            unsigned j = i*stride;
+            check(std::isfinite(left[j]) && right[j] == reference[j], "recursive channel isolation");
+            if (i >= n-256)
+                check(std::abs(left[j]) > .01f && std::abs(left[j]-right[j]) < .001f, "recursive recovery");
+        }
+    };
+    for (auto config : {"Filter: ON PK Fc 1000 Hz Gain 6 dB Q 1",
+                        "Filter: ON IIR Order 2 Coefficients 1 0 0 1 -0.7 0.2"})
+    {
+        std::ofstream(path) << config << '\n';
+        for (bool planar : {false, true})
+        {
+            float data[2][2*n];
+            for (unsigned k = 0; k < 2; ++k)
+            {
+                FilterEngine engine;
+                engine.initialize(48000, 2, 2, 2, 3, n, path.wstring());
+                std::fill_n(data[k], 2*n, .25f);
+                if (k) inject(data[k], planar ? 1 : 2);
+                float *planes[] = {data[k], data[k]+n};
+                if (planar) engine.process(planes, planes, n);
+                else engine.process(data[k], data[k], n);
+            }
+            unsigned r = planar ? n : 1;
+            verify(data[1], data[1]+r, data[0]+r, planar ? 1 : 2);
+        }
+    }
+    auto direct = [&](IFilter &filter) {
+        float data[2][2*n];
+        for (unsigned k = 0; k < 2; ++k)
+        {
+            filter.initialize(48000, n, {L"L", L"R"});
+            std::fill_n(data[k], 2*n, .25f);
+            if (k) inject(data[k], 1);
+            float *planes[] = {data[k], data[k]+n};
+            filter.process(planes, planes, n);
+        }
+        verify(data[1], data[1]+n, data[0]+n, 1);
+    };
+    BiQuadFilter peak(BiQuad::PEAKING, 6, 1000, 1, false, false);
+    IIRFilter iir({1, 0, 0, 1, -.7, .2}), invalid({2, NAN, 1, 0});
+    direct(peak);
+    direct(iir);
+    direct(invalid);
+    IIRFilter overflow({2, 0, 1, -.5});
+    overflow.initialize(48000, 3, {L"L", L"R"});
+    float l[] = {.25f, FLT_MAX, .25f}, r[] = {.25f, .25f, .25f};
+    float *planes[] = {l, r};
+    overflow.process(planes, planes, 3);
+    check(l[1] == 0 && l[2] == .5f && r[2] == .875f, "IIR overflow reset isolation");
+    BiQuad biquad;
+    double coefficients[] = {1, 0, 0, 0};
+    biquad.setCoefficients(coefficients, 2);
+    biquad.process(.25);
+    check(biquad.process(DBL_MAX) == 0 && biquad.process(.25) == .5, "biquad overflow reset");
+}
+
+static void benchmarkRegression(const fs::path &exe, const fs::path &dir)
+{
+    if (!fs::exists(exe)) return;
+    fs::create_directory(dir);
+    std::ofstream(dir / "playback_config.txt") << "Preamp: +12 dB\n";
+    auto input = dir / "input.wav";
+    SF_INFO info{};
+    info.channels = 2;
+    info.samplerate = 48000;
+    info.format = SF_FORMAT_WAV | SF_FORMAT_FLOAT;
+    auto file = sf_wchar_open(input.c_str(), SFM_WRITE, &info);
+    float samples[] = {.35f, -.35f, .35f, -.35f};
+    check(file && sf_writef_float(file, samples, 2) == 2 && !sf_close(file), "benchmark fixture");
+    auto run = [&]() {
+        STARTUPINFOW startup{sizeof(STARTUPINFOW)};
+        PROCESS_INFORMATION process{};
+        wchar_t command[] = L"Benchmark.exe --nopause --config-dir . -i input.wav -o output.wav";
+        check(CreateProcessW(exe.c_str(), command, nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                             nullptr, dir.c_str(), &startup, &process), "launch benchmark");
+        CloseHandle(process.hThread);
+        DWORD code = STILL_ACTIVE;
+        if (WaitForSingleObject(process.hProcess, 10000) == WAIT_OBJECT_0)
+            GetExitCodeProcess(process.hProcess, &code);
+        else
+            TerminateProcess(process.hProcess, 2);
+        CloseHandle(process.hProcess);
+        return code;
+    };
+    check(run() == 0, "benchmark export");
+    info = {};
+    file = sf_wchar_open((dir / "output.wav").c_str(), SFM_READ, &info);
+    check(file && info.channels == 2 && sf_readf_float(file, samples, 2) == 2 && !sf_close(file)
+          && samples[0] > .99f && samples[1] < -.99f, "PCM16 overload polarity");
+    fs::resize_file(input, fs::file_size(input) - 8);
+    check(run() == 1, "truncated WAV must fail promptly");
+}
+
 static void auditRegressionTests(const fs::path& dir)
 {
     check(RegistryHelper::isWindowsVersionAtLeast(10, 0), "Windows 10 or later");
@@ -383,9 +587,14 @@ int wmain(int argc, wchar_t** argv)
     if (!fs::create_directory(dir)) return 4;
     try
     {
+        benchmarkRegression(fs::absolute(argv[0]).parent_path() / "Benchmark.exe", dir / "benchmark");
+        recursiveRecovery(dir / "recursive.txt");
         auditRegressionTests(dir);
         lifetimeTests(fs::absolute(argv[0]).parent_path() / "EqualizerAPO.dll");
         concurrentLogging(dir / "test.log");
+        copyTests(dir / "copy.txt");
+        atomicReload(dir / "reload");
+        companderTiming(dir / "timing.txt");
         jamesTests(dir / "james");
         profiles(dir);
         convolution(dir / "convolution");

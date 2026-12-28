@@ -79,7 +79,12 @@ int LiveProgLoadCode(JamesDSPLib *jdsp, char *codeTextInit, char *codeTextProces
 		pg->compileSucessfully = 0;
 		return -1;
 	}
-	NSEEL_code_execute(pg->codehandleInit);
+	int32_t initBudget = 4000000;
+	if (NSEEL_code_execute_budget(pg->codehandleInit, &initBudget))
+	{
+		pg->compileSucessfully = 0;
+		return -4;
+	}
 	pg->codehandleProcess = NSEEL_code_compile(pg->vm, codeTextProcess, 0);
 	if (pg->codehandleInit && pg->codehandleProcess)
 	{
@@ -105,6 +110,8 @@ const char* checkErrorCode(int errCode)
 		return "Syntax error at @init section";
 	case -2:
 		return "@sample section not found";
+	case -4:
+		return "Execution budget exceeded at @init section";
 	case -3:
 		return "Syntax error at @sample section";
 	default:
@@ -151,6 +158,12 @@ int LiveProgStringParser(JamesDSPLib *jdsp, char *eelCode)
 }
 void LiveProgProcess(JamesDSPLib *jdsp, size_t n)
 {
+	int32_t budget = n > INT32_MAX / 2048 ? INT32_MAX / 2 : (int32_t)n * 1024;
+	if (budget < 32768) budget = 32768;
+	LiveProgProcessBudget(jdsp, n, &budget);
+}
+int LiveProgProcessBudget(JamesDSPLib *jdsp, size_t n, int32_t *budget)
+{
 	LiveProg *eel = &jdsp->eel;
     if (eel->compileSucessfully && eel->active)
 	{
@@ -158,7 +171,8 @@ void LiveProgProcess(JamesDSPLib *jdsp, size_t n)
 		{
 			*eel->input1 = jdsp->tmpBuffer[0][i];
 			*eel->input2 = jdsp->tmpBuffer[1][i];
-				NSEEL_code_execute(eel->codehandleProcess);
+			if (NSEEL_code_execute_budget(eel->codehandleProcess, budget))
+				return 1;
 			    // Prevent broken scripts (returning NaN or inf) causing permanent audio loss
 			    if(isinf((float)*eel->input1) || isnan((float)*eel->input1))
 				jdsp->tmpBuffer[0][i] = 0;
@@ -171,4 +185,5 @@ void LiveProgProcess(JamesDSPLib *jdsp, size_t n)
 				jdsp->tmpBuffer[1][i] = (float)*eel->input2;
 		}
 	}
+	return 0;
 }

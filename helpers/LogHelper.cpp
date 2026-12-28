@@ -134,3 +134,59 @@ void LogHelper::set(FILE* fp, bool enableTrace, bool compact, bool useConsoleCol
 	LogHelper::compact = compact;
 	LogHelper::useConsoleColors = useConsoleColors;
 }
+
+#include <atomic>
+#include <cstdint>
+
+namespace
+{
+	struct AsyncSlot
+	{
+		const char* file;
+		int line;
+		const void* caller;
+		wchar_t message[256];
+		std::atomic<uint32_t> state{0}; // empty, writing, ready
+	};
+	static_assert(std::atomic<uint32_t>::is_always_lock_free);
+	AsyncSlot slots[64];
+	std::atomic<uint32_t> dropped{0};
+	std::atomic_flag draining = ATOMIC_FLAG_INIT;
+}
+
+void LogHelper::logAsync(const char* file, int line, const void* caller, const wchar_t* message)
+{
+	for (auto& slot : slots)
+	{
+		uint32_t empty = 0;
+		if (!slot.state.compare_exchange_strong(empty, 1, std::memory_order_acquire))
+			continue;
+		slot.file = file; // static __FILE__ storage
+		slot.line = line;
+		slot.caller = caller;
+		unsigned i = 0;
+		if (message)
+			for (; i < 255 && message[i]; ++i)
+				slot.message[i] = message[i];
+		slot.message[i] = 0;
+		slot.state.store(2, std::memory_order_release);
+		return;
+	}
+	dropped.fetch_add(1, std::memory_order_relaxed);
+}
+
+void LogHelper::flushAsync()
+{
+	if (draining.test_and_set(std::memory_order_acquire))
+		return;
+	struct Guard { ~Guard() { draining.clear(std::memory_order_release); } } guard;
+	for (auto& slot : slots)
+	{
+		if (slot.state.load(std::memory_order_acquire) != 2)
+			continue;
+		log(slot.file, slot.line, slot.caller, false, L"%s", slot.message);
+		slot.state.store(0, std::memory_order_release);
+	}
+	if (auto count = dropped.exchange(0))
+		log(__FILE__, __LINE__, nullptr, false, L"Dropped %u audio diagnostics", count);
+}

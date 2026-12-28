@@ -106,6 +106,7 @@ FilterEngine::FilterEngine()
 
 FilterEngine::~FilterEngine()
 {
+	LogHelper::flushAsync();
 	stopWatching();
 	cleanupConfigurations();
 
@@ -139,6 +140,7 @@ void FilterEngine::stopWatching()
 	SetEvent(shutdownEvent);
 	WaitForSingleObject(threadHandle, INFINITE);
 	CloseHandle(shutdownEvent);
+	shutdownEvent = nullptr;
 	CloseHandle(threadHandle);
 	threadHandle = nullptr;
 	// A queued transition may have consumed the semaphore before reinitialization.
@@ -152,6 +154,9 @@ void FilterEngine::initialize(float sampleRate, unsigned inputChannelCount, unsi
 	EnterCriticalSection(&loadSection);
 	cleanupConfigurations();
 	reloadCount = 0;
+	reloadErrorLogged = false;
+	watchedFiles.clear();
+	watchRegistryKeys.clear();
 
 	this->sampleRate = sampleRate;
 	this->inputChannelCount = inputChannelCount;
@@ -216,7 +221,10 @@ void FilterEngine::initialize(float sampleRate, unsigned inputChannelCount, unsi
 		{
 			threadHandle = CreateThread(nullptr, 0, notificationThread, this, 0, nullptr);
 			if (!threadHandle)
+			{
 				CloseHandle(shutdownEvent);
+				shutdownEvent = nullptr;
+			}
 		}
 		if (!threadHandle)
 			LogF(L"Unable to watch %s", configPath.c_str());
@@ -224,8 +232,22 @@ void FilterEngine::initialize(float sampleRate, unsigned inputChannelCount, unsi
 	LeaveCriticalSection(&loadSection);
 }
 
-void FilterEngine::loadConfig(const wstring& customPath)
+void FilterEngine::clearFilterInfos()
 {
+	for (auto info : filterInfos)
+	{
+		info->filter->~IFilter();
+		MemoryHelper::free(info->filter);
+		MemoryHelper::free(info->inChannels);
+		MemoryHelper::free(info->outChannels);
+		MemoryHelper::free(info);
+	}
+	filterInfos.clear();
+}
+
+bool FilterEngine::loadConfig(const wstring& customPath)
+{
+	LogHelper::flushAsync();
 	EnterCriticalSection(&loadSection);
 	timer.start();
 	if (previousConfig != NULL)
@@ -240,11 +262,13 @@ void FilterEngine::loadConfig(const wstring& customPath)
 	currentChannelNames = allChannelNames;
 	lastChannelNames.clear();
 	lastNewChannelNames.clear();
-	watchRegistryKeys.clear();
-	{
-		lock_guard<mutex> lock(filesMutex);
-		watchedFiles.clear();
-	}
+	stagingLoad = true;
+	loadFailed = false;
+	lastInPlace = false;
+	stagedRegistryKeys.clear();
+	stagedWatchedFiles.clear();
+	stagedConfigFiles.clear();
+	stagedConfigSignature.clear();
 	parser->ClearVar();
 
 	for (vector<IFilterFactory*>::const_iterator it = factories.cbegin(); it != factories.cend(); it++)
@@ -271,82 +295,145 @@ void FilterEngine::loadConfig(const wstring& customPath)
 			configPath = sourcePath;
 		auto root = ConfigProfile::root(configPath, capture, sourcePath.empty());
 		watchFile(root);
-		if (!capture && !fingerprint(root).exists)
+		stagedConfigFiles.insert(root);
+		auto previousRoot = watchedFiles.find(root);
+		bool hadRoot = previousRoot != watchedFiles.end() && previousRoot->second.exists;
+		if (!capture && !hadRoot && !fingerprint(root).exists)
 		{
 			auto legacy = (filesystem::path(configPath) / L"config.txt").wstring();
+			stagedConfigFiles.insert(legacy);
 			watchFile(legacy);
-			if (fingerprint(legacy).exists)
+			if (fingerprint(legacy).exists || (watchedFiles.count(legacy) && watchedFiles.at(legacy).exists))
 			{
 				TraceF(L"Playback root missing, falling back to legacy %s", legacy.c_str());
 				root = legacy;
 			}
 		}
-		if (fingerprint(root).exists)
-			loadConfigFile(root);
-		else
-			TraceF(L"Missing root %s, using pass-through", root.c_str());
+		loadConfigFile(root);
 	}
 
-	for (vector<IFilterFactory*>::const_iterator it = factories.cbegin(); it != factories.cend(); it++)
+	if (!loadFailed)
 	{
-		IFilterFactory* factory = *it;
-		vector<IFilter*> newFilters = factory->endOfConfiguration();
-		if (!newFilters.empty())
-			addFilters(newFilters);
-	}
-
-	void* mem = MemoryHelper::alloc(sizeof(FilterConfiguration));
-	FilterConfiguration* config = new(mem) FilterConfiguration(this, filterInfos, (unsigned)allChannelNames.size());
-
-	filterInfos.clear();
-
-	double loadTime = timer.stop();
-	TraceF(L"Finished loading configuration after %lf milliseconds", loadTime * 1000.0);
-
-	if (currentConfig == NULL)
-		currentConfig = config;
-	else
-	{
-		nextConfig = config;
-		++reloadCount;
-	}
-
-	LeaveCriticalSection(&loadSection);
-}
-
-void FilterEngine::loadConfigFile(const wstring& path)
-{
-	watchFile(path);
-	TraceF(L"Loading configuration from %s", path.c_str());
-
-	HANDLE hFile = INVALID_HANDLE_VALUE;
-	for (unsigned retry = 0; hFile == INVALID_HANDLE_VALUE; ++retry)
-	{
-		hFile = CreateFile(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-		if (hFile == INVALID_HANDLE_VALUE)
+		for (vector<IFilterFactory*>::const_iterator it = factories.cbegin(); it != factories.cend(); it++)
 		{
-			DWORD error = GetLastError();
-			if (error != ERROR_SHARING_VIOLATION || retry >= 100)
-			{
-				LogF(L"Error while reading configuration file %s: %s", path.c_str(), StringHelper::getSystemErrorString(error).c_str());
-				return;
-			}
-
-			// file is being written, so wait
-			Sleep(1);
+			IFilterFactory* factory = *it;
+			vector<IFilter*> newFilters = factory->endOfConfiguration();
+			if (!newFilters.empty())
+				addFilters(newFilters);
 		}
 	}
+	stagingLoad = false;
+	double loadTime = timer.stop();
 
-	stringstream inputStream;
-
-	char buf[8192];
-	unsigned long bytesRead = -1;
-	while (ReadFile(hFile, buf, sizeof(buf), &bytesRead, NULL) && bytesRead != 0)
+	if (loadFailed)
 	{
-		inputStream.write(buf, bytesRead);
+		clearFilterInfos();
+		if (!currentConfig)
+		{
+			void* mem = MemoryHelper::alloc(sizeof(FilterConfiguration));
+			currentConfig = new(mem) FilterConfiguration(this, filterInfos, (unsigned)allChannelNames.size());
+			lock_guard<mutex> lock(filesMutex);
+			watchedFiles.swap(stagedWatchedFiles);
+		}
+		retryNeeded = true;
+		LeaveCriticalSection(&loadSection);
+		return false;
 	}
 
+	map<wstring, Fingerprint> deps;
+	for (const auto& item : stagedWatchedFiles)
+		if (!stagedConfigFiles.count(item.first))
+			deps.insert(item);
+
+	bool unchanged = currentConfig && stagedRegistryKeys.empty() && watchRegistryKeys.empty()
+		&& stagedConfigSignature == currentConfigSignature && deps == externalDeps;
+	FilterConfiguration* config = nullptr;
+	if (unchanged)
+		clearFilterInfos();
+	else
+	{
+		void* mem = MemoryHelper::alloc(sizeof(FilterConfiguration));
+		config = new(mem) FilterConfiguration(this, filterInfos, (unsigned)allChannelNames.size());
+		filterInfos.clear();
+		currentConfigSignature.swap(stagedConfigSignature);
+		externalDeps.swap(deps);
+	}
+	{
+		lock_guard<mutex> lock(filesMutex);
+		watchedFiles.swap(stagedWatchedFiles);
+		watchRegistryKeys.swap(stagedRegistryKeys);
+	}
+	retryNeeded = false;
+	reloadErrorLogged = false;
+	TraceF(L"Finished loading configuration after %lf milliseconds", loadTime * 1000.0);
+	bool published = currentConfig && config;
+	if (!currentConfig)
+	{
+		currentConfig = config;
+		algorithmicLatency.store(config->getAlgorithmicLatency(), memory_order_relaxed);
+	}
+	else
+	{
+		if (published)
+			nextConfig = config;
+		++reloadCount;
+	}
+	LeaveCriticalSection(&loadSection);
+	return published;
+}
+
+bool FilterEngine::loadConfigFile(const wstring& path)
+{
+	TraceF(L"Loading configuration from %s", path.c_str());
+	auto previous = watchedFiles.find(path);
+	bool previouslyExisted = previous != watchedFiles.end() && previous->second.exists;
+	watchFile(path);
+	stagedConfigFiles.insert(path);
+	auto fail = [&]() {
+		loadFailed = true;
+		if (!reloadErrorLogged)
+			LogF(L"Configuration read failed, retrying %s", path.c_str());
+		reloadErrorLogged = true;
+		return false;
+	};
+
+	HANDLE hFile;
+	const unsigned maxAttempts = retryNeeded.load(memory_order_relaxed) ? 1u : 50u;
+	for (unsigned attempt = 1;; ++attempt)
+	{
+		hFile = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+		if (hFile != INVALID_HANDLE_VALUE)
+			break;
+		DWORD error = GetLastError();
+		if (error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION && error != ERROR_ACCESS_DENIED
+			&& !(previouslyExisted && currentConfig && error == ERROR_FILE_NOT_FOUND))
+		{
+			LogF(L"Error while reading configuration file %s: %s", path.c_str(), StringHelper::getSystemErrorString(error).c_str());
+			return true;
+		}
+		if (attempt >= maxAttempts || (shutdownEvent ? WaitForSingleObject(shutdownEvent, 2) == WAIT_OBJECT_0 : (Sleep(2), false)))
+			return fail();
+	}
+
+	if (stagingLoad)
+		stagedWatchedFiles[path] = fingerprint(path);
+	stringstream inputStream;
+	LARGE_INTEGER fileSize{};
+	ULONGLONG totalRead = 0;
+	char buf[8192];
+	DWORD bytesRead;
+	BOOL ok = GetFileSizeEx(hFile, &fileSize);
+	while (ok)
+	{
+		ok = ReadFile(hFile, buf, sizeof(buf), &bytesRead, NULL);
+		if (!ok || !bytesRead)
+			break;
+		inputStream.write(buf, bytesRead);
+		totalRead += bytesRead;
+	}
 	CloseHandle(hFile);
+	if (!ok || !inputStream || fileSize.QuadPart < 0 || totalRead != (ULONGLONG)fileSize.QuadPart)
+		return fail();
 
 	inputStream.seekg(0);
 
@@ -383,6 +470,9 @@ void FilterEngine::loadConfigFile(const wstring& path)
 
 			// allow to use indentation
 			key = StringHelper::trim(key);
+			if (key.empty() || key.front() == L'#')
+				continue;
+			const auto signature = make_pair(key, StringHelper::trim(value));
 
 			for (vector<IFilterFactory*>::const_iterator it = factories.cbegin(); it != factories.cend(); it++)
 			{
@@ -398,7 +488,11 @@ void FilterEngine::loadConfigFile(const wstring& path)
 					LogF(L"%S", e.what());
 				}
 
-				if (key == L"")
+				if (loadFailed)
+					return false;
+				if (key.empty() || !newFilters.empty())
+					stagedConfigSignature.push_back(signature);
+				if (key.empty())
 					break;
 				if (!newFilters.empty())
 				{
@@ -419,6 +513,7 @@ void FilterEngine::loadConfigFile(const wstring& path)
 
 	// restore channels selected in outer configuration file
 	currentChannelNames = savedChannelNames;
+	return true;
 }
 
 FilterEngine::Fingerprint FilterEngine::fingerprint(const wstring& path)
@@ -433,7 +528,7 @@ FilterEngine::Fingerprint FilterEngine::fingerprint(const wstring& path)
 void FilterEngine::watchFile(const wstring& path)
 {
 	lock_guard<mutex> lock(filesMutex);
-	watchedFiles.emplace(path, fingerprint(path));
+	(stagingLoad ? stagedWatchedFiles : watchedFiles).emplace(path, fingerprint(path));
 }
 
 bool FilterEngine::hasWatchedFilesChanged()
@@ -442,7 +537,7 @@ bool FilterEngine::hasWatchedFilesChanged()
 	for (const auto& [path, old] : watchedFiles)
 	{
 		auto now = fingerprint(path);
-		if (now.exists != old.exists || now.time != old.time || now.size != old.size)
+		if (!(now == old))
 			return true;
 	}
 	return false;
@@ -450,7 +545,7 @@ bool FilterEngine::hasWatchedFilesChanged()
 
 void FilterEngine::watchRegistryKey(const std::wstring& key)
 {
-	watchRegistryKeys.insert(key);
+	(stagingLoad ? stagedRegistryKeys : watchRegistryKeys).insert(key);
 }
 
 #pragma AVRT_CODE_BEGIN
@@ -485,6 +580,33 @@ namespace
 			_mm_setcsr(csr);
 		}
 	};
+}
+
+void FilterEngine::blendPending(FilterConfiguration* pending, unsigned frameCount)
+{
+	if (!pendingWarmupInitialized)
+	{
+		pendingWarmup = pending->getWarmupFrames();
+		pendingWarmupInitialized = true;
+	}
+	if (pendingWarmup >= frameCount)
+	{
+		pendingWarmup -= frameCount;
+		return;
+	}
+	transitionCounter = currentConfig->doTransition(pending, frameCount, transitionCounter, transitionLength, pendingWarmup);
+	pendingWarmup = 0;
+}
+
+void FilterEngine::activatePending(FilterConfiguration* pending)
+{
+	previousConfig = currentConfig;
+	currentConfig = pending;
+	nextConfig = nullptr;
+	transitionCounter = pendingWarmup = 0;
+	pendingWarmupInitialized = false;
+	algorithmicLatency.store(currentConfig->getAlgorithmicLatency(), memory_order_relaxed);
+	ReleaseSemaphore(loadSemaphore, 1, NULL);
 }
 
 void FilterEngine::process(float* output, float* input, unsigned frameCount)
@@ -522,19 +644,13 @@ void FilterEngine::process(float* output, float* input, unsigned frameCount)
 	{
 		pending->read(input, frameCount);
 		pending->process(frameCount);
-		transitionCounter = currentConfig->doTransition(pending, frameCount, transitionCounter, transitionLength);
+		blendPending(pending, frameCount);
 	}
 
 	currentConfig->write(output, frameCount);
 
 	if (pending != NULL && transitionCounter >= transitionLength)
-	{
-		previousConfig = currentConfig;
-		currentConfig = pending;
-		nextConfig = nullptr;
-		transitionCounter = 0;
-		ReleaseSemaphore(loadSemaphore, 1, NULL);
-	}
+		activatePending(pending);
 }
 
 void FilterEngine::process(float** output, float** input, unsigned frameCount)
@@ -579,19 +695,13 @@ void FilterEngine::process(float** output, float** input, unsigned frameCount)
 	{
 		pending->read(input, frameCount);
 		pending->process(frameCount);
-		transitionCounter = currentConfig->doTransition(pending, frameCount, transitionCounter, transitionLength);
+		blendPending(pending, frameCount);
 	}
 
 	currentConfig->write(output, frameCount);
 
 	if (pending != NULL && transitionCounter >= transitionLength)
-	{
-		previousConfig = currentConfig;
-		currentConfig = pending;
-		nextConfig = nullptr;
-		transitionCounter = 0;
-		ReleaseSemaphore(loadSemaphore, 1, NULL);
-	}
+		activatePending(pending);
 }
 #pragma AVRT_CODE_END
 
@@ -679,6 +789,11 @@ void FilterEngine::addFilters(vector<IFilter*> filters)
 
 void FilterEngine::cleanupConfigurations()
 {
+	pendingWarmup = 0;
+	pendingWarmupInitialized = false;
+	algorithmicLatency = 0;
+	currentConfigSignature.clear();
+	externalDeps.clear();
 	if (currentConfig != NULL)
 	{
 		currentConfig->~FilterConfiguration();
@@ -710,6 +825,7 @@ unsigned long __stdcall FilterEngine::notificationThread(void* parameter)
 
 	HANDLE registryEvent = CreateEventW(NULL, true, false, NULL);
 
+	DWORD backoffMs = 50;
 	HANDLE handles[3] = {engine->shutdownEvent, registryEvent, notificationHandle};
 	while (true)
 	{
@@ -730,10 +846,17 @@ unsigned long __stdcall FilterEngine::notificationThread(void* parameter)
 
 		// Keep registry handles armed across unrelated filesystem events.
 		// Poll also covers external dependencies and changes during rearming.
-		DWORD event;
-		for (;;)
+		DWORD event = WAIT_TIMEOUT;
+		if (engine->retryNeeded.load())
+		{
+			event = WaitForSingleObject(engine->shutdownEvent, backoffMs);
+			LogHelper::flushAsync();
+			backoffMs = backoffMs < 150 ? backoffMs + 50 : backoffMs < 250 ? 250 : backoffMs < 500 ? 500 : 1000;
+		}
+		while (!engine->retryNeeded.load())
 		{
 			event = WaitForMultipleObjects(notificationHandle ? 3 : 2, handles, false, 500);
+			LogHelper::flushAsync();
 			if (event == WAIT_OBJECT_0 || event == WAIT_OBJECT_0 + 1 || event == WAIT_FAILED)
 				break;
 			if (event == WAIT_OBJECT_0 + 2)
@@ -752,12 +875,17 @@ unsigned long __stdcall FilterEngine::notificationThread(void* parameter)
 		HANDLE ready[] = {engine->shutdownEvent, engine->loadSemaphore};
 		if (WaitForMultipleObjects(2, ready, false, INFINITE) != WAIT_OBJECT_0 + 1)
 			break;
-		engine->loadConfig();
+		bool published = engine->loadConfig();
+		if (!published)
+			ReleaseSemaphore(engine->loadSemaphore, 1, NULL);
+		if (!engine->retryNeeded.load())
+			backoffMs = 50;
 	}
 
 	if (notificationHandle)
 		FindCloseChangeNotification(notificationHandle);
 	CloseHandle(registryEvent);
+	LogHelper::flushAsync();
 
 	return 0;
 }

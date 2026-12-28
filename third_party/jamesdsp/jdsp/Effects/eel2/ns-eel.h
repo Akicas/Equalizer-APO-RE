@@ -98,6 +98,7 @@ NSEEL_CODEHANDLE NSEEL_code_compile(NSEEL_VMCTX ctx, const char *code, int32_t l
 NSEEL_CODEHANDLE NSEEL_code_compile_ex(NSEEL_VMCTX ctx, const char *code, int32_t lineoffs, int32_t flags);
 char *NSEEL_code_getcodeerror(NSEEL_VMCTX ctx);
 int32_t NSEEL_code_geterror_flag(NSEEL_VMCTX ctx);
+int32_t NSEEL_code_execute_budget(NSEEL_CODEHANDLE code, int32_t *budget);
 void NSEEL_code_execute(NSEEL_CODEHANDLE code);
 void NSEEL_code_free(NSEEL_CODEHANDLE code);
 int32_t *NSEEL_code_getstats(NSEEL_CODEHANDLE code); // 4 ints...source bytes, static code bytes, call code bytes, data bytes

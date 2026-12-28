@@ -1,5 +1,114 @@
 #include "filters/CompanderConfig.h"
+#include "filters/CompanderFilter.h"
 #include "filters/LiveprogFilter.h"
+static void companderTiming(const fs::path &path)
+{
+    using namespace std;
+    constexpr unsigned count = 65536;
+    for (unsigned mode = 0; mode < 4; ++mode)
+    {
+        ofstream(path) << "Compander: TFResolution=" << mode << " Granularity=2\n";
+        for (unsigned rate : {48000u, 44100u, 96000u})
+        {
+            unsigned channels = rate == 44100 ? 6 : 2;
+            vector<float> reference;
+            for (unsigned block : {65536u, 128u, 256u, 480u, 512u, 0u})
+            {
+                FilterEngine engine;
+                engine.initialize(float(rate), channels, channels, channels, 0, count, path.wstring());
+                vector<float> input(count * channels), result(input.size());
+                bool planar = block == 256 || block == 512 || !block;
+                bool inplace = block == 128 || block == 512 || block == 65536;
+                auto index = [&](unsigned i, unsigned c) { return planar ? c * count + i : i * channels + c; };
+                for (unsigned c = 0; c < channels; ++c)
+                    input[index(0, c)] = .25f;
+                auto &out = inplace ? input : result;
+                unsigned seed = 123;
+                for (unsigned pos = 0; pos < count;)
+                {
+                    seed = seed * 1664525u + 1013904223u;
+                    unsigned n = (min)(count - pos, block ? block : 1 + seed % 1051);
+                    if (planar)
+                    {
+                        float *src[6], *dst[6];
+                        for (unsigned c = 0; c < channels; ++c)
+                        {
+                            src[c] = &input[index(pos, c)];
+                            dst[c] = &out[index(pos, c)];
+                        }
+                        engine.process(inplace ? src : dst, src, n);
+                    }
+                    else
+                        engine.process(&out[index(pos, 0)], &input[index(pos, 0)], n);
+                    pos += n;
+                }
+                if (reference.empty())
+                {
+                    for (unsigned i = 0; i < count; ++i)
+                        reference.push_back(abs(out[index(i, 0)]));
+                    auto peak = max_element(reference.begin(), reference.end());
+                    fprintf(stderr, "mode %u rate %u peak %td amplitude %g latency %u\n",
+                            mode, rate, peak - reference.begin(), *peak, engine.getAlgorithmicLatency());
+                    check(*peak > .01 && peak - reference.begin() == engine.getAlgorithmicLatency(), "impulse latency");
+                    check(count_if(reference.begin(), reference.end(), [&](float x) { return x > *peak * .9f; }) == 1,
+                          "duplicate pulse");
+                    check(mode == 3 || reference[0] == 0, "undelayed pulse");
+                    reference = out;
+                }
+                for (unsigned i = 0; i < count; ++i)
+                    for (unsigned c = 0; c < channels; ++c)
+                        check(abs(out[index(i, c)] - reference[i * channels + c]) <= 1e-6, "block dependence");
+            }
+        }
+    }
+    for (unsigned mode : {0u, 1u, 2u})
+    {
+        auto config = "Compander: TFResolution=" + to_string(mode) + " TimeConstant=";
+        ofstream(path) << config << "0.22\n";
+        FilterEngine engine;
+        engine.initialize(48000, 2, 2, 2, 3, 480, path.wstring());
+        auto feed = [&](bool settled) {
+            for (int i = 0; i < 24; ++i)
+            {
+                float data[960];
+                fill_n(data, 960, .25f);
+                engine.process(data, data, 480);
+                if (settled)
+                    for (float sample : data)
+                        check(abs(sample - .25f) < 1e-4, "compander reload gap or spike");
+            }
+        };
+        feed(false);
+        ofstream(path, ios::app) << "  # Preamp: -6 dB\n";
+        check(!engine.loadConfig() && engine.getReloadCount() == 1, "comment reset DSP");
+        feed(true);
+        ofstream(path) << config << "0.5\n";
+        check(engine.loadConfig(), "parameter change ignored");
+        feed(true);
+    }
+    for (unsigned mode = 0; mode < 4; ++mode)
+    {
+        CompanderConfig cfg(L"TFResolution=" + to_wstring(mode) + L" Granularity=2");
+        CompanderFilter direct(cfg);
+        constexpr unsigned n = 16384;
+        direct.initialize(48000, n, {L"L", L"R"});
+        vector<float> l(n, .25f), r(n, .25f);
+        l[10] = NAN;
+        l[20] = INFINITY;
+        l[30] = -INFINITY;
+        float *planes[] = {l.data(), r.data()};
+        direct.process(planes, planes, n);
+        for (unsigned i = 0; i < n; ++i)
+            check(isfinite(l[i]) && isfinite(r[i]), "compander upstream non-finite");
+        for (unsigned i = n - 256; i < n; ++i)
+            check(abs(l[i]) > .01f && abs(l[i] - r[i]) < .001f, "compander upstream recovery");
+    }
+    ofstream(path) << "Delay: 20 ms\n";
+    FilterEngine delay;
+    delay.initialize(48000, 2, 2, 2, 3, frames, path.wstring());
+    check(!delay.getAlgorithmicLatency(), "intentional delay reported");
+}
+
 static void jamesTests(const fs::path &dir)
 {
     using namespace std;
@@ -80,17 +189,84 @@ static void jamesTests(const fs::path &dir)
     check(abs(run(R"(Liveprog: File=sub dir\gain balance.eel Params="gain_db=-6")")[0] - .0501187) < 1e-5,
           "unquoted EEL path");
     check(LiveprogConfig(L"File=sub dir\\gain balance.eel").file == L"sub dir\\gain balance.eel", "path without params");
-    for (auto body : {"while(1) (x += 1;);", "loop(1000000000, x += 1;);"})
+    LiveprogConfig loopConfig(L"");
+    loopConfig.file = (dir / "loop.eel").wstring();
+    const char *nested = "while(1) (while(1) (x += 1;););";
+    for (auto body : {"while(1) (x += 1;);", "loop(1000000000, x += 1;);", nested})
     {
-        ofstream(dir / "loop.eel") << "@init\n0;\n@sample\n" << body << "\nspl0 *= 0.5;\nspl1 = x;\n";
-        LiveprogConfig options(L"");
-        options.file = (dir / "loop.eel").wstring();
-        LiveprogFilter filter(options);
-        filter.initialize(48000, 1, {L"L", L"R"});
-        float l = 1, right = 1;
-        float *planes[] = {&l, &right};
-        filter.process(planes, planes, 1);
-        check(l == .5f && right == 65536, "bounded EEL loop");
+        ofstream(dir / "loop.eel") << "@init\nx=0;\n" << body << "\n@sample\nspl0=x;\n";
+        LiveprogFilter init(loopConfig);
+        init.initialize(48000, 1, {L"L"});
+        float v = 1;
+        float *mono[] = {&v};
+        init.process(mono, mono, 1);
+        if (body == nested)
+            check(init.error == checkErrorCode(-4) && v == 1, "nested init budget");
+        else
+            check(init.error.empty() && v == 65536, "bounded init loop");
+
+        for (unsigned n : {1u, 128u, 480u})
+            for (unsigned channels : {2u, 6u})
+            {
+                // Only the last pair runs away. A negative probe exposes the VM entry count.
+                ofstream(dir / "loop.eel") << "@init\ncalls=0;\n@sample\ncalls+=1;\n"
+                    << "(spl0>0) ? (" << body << ");\nspl0=calls;spl1=0;\n";
+                struct Probe : LiveprogFilter
+                {
+                    using LiveprogFilter::LiveprogFilter;
+                    float nextCount()
+                    {
+                        auto &p = *pairs.back();
+                        p.data[0] = -1;
+                        LiveProgProcess(p.state, 1);
+                        return p.data[0];
+                    }
+                } filter(loopConfig);
+                vector<wstring> names(channels);
+                filter.initialize(48000, n, names);
+                check(filter.error.empty() && !filter.getInPlace(), "sample budget setup");
+                vector<float> input(channels*n, -.25f), output(input.size());
+                fill_n(input.end()-2*n, 2*n, .25f);
+                float *src[6], *dst[6];
+                for (unsigned c=0; c<channels; ++c)
+                {
+                    src[c] = input.data()+c*n;
+                    dst[c] = output.data()+c*n;
+                }
+                float count = 0;
+                for (int pass=0; pass<2; ++pass)
+                {
+                    filter.process(dst, src, n);
+                    check(output == input, "whole block dry bypass");
+                    float next = filter.nextCount();
+                    check(pass ? next == count+1 : next > 1, "faulted script ran again");
+                    count = next;
+                    fill(output.begin(), output.end(), 0.f);
+                }
+                ofstream(dir / "loop.eel") << "@sample\nspl0*=.5;\n";
+                LiveprogFilter fixed(loopConfig);
+                fixed.initialize(48000, n, names);
+                fixed.process(dst, src, n);
+                check(dst[channels-2][0] == .125f, "fixed script reload");
+            }
+    }
+    {
+        // The same finite workload fits one pair but exceeds a shared six-channel budget.
+        ofstream(dir / "loop.eel") << "@sample\nloop(160,x+=1;);spl0*=.5;\n";
+        for (unsigned channels : {2u, 6u})
+        {
+            LiveprogFilter filter(loopConfig);
+            filter.initialize(48000, 128, vector<wstring>(channels));
+            float input[128], output[6][128], *src[6], *dst[6];
+            fill_n(input, 128, .5f);
+            for (unsigned c = 0; c < channels; ++c)
+            {
+                src[c] = input;
+                dst[c] = output[c];
+            }
+            filter.process(dst, src, 128);
+            check(output[0][0] == (channels == 2 ? .25f : .5f), "shared pair budget");
+        }
     }
     {
         char shortCode[] = "@init\n@sample";

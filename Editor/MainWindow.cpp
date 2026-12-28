@@ -17,6 +17,8 @@
 	51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 */
 
+#include <QSaveFile>
+#include <QDateTime>
 #include <sstream>
 #include "helpers/ConfigProfileHelper.h"
 #include <QDrag>
@@ -88,6 +90,7 @@ MainWindow::MainWindow(QDir configDir, QWidget* parent)
 	ui->mainToolBar->addWidget(spacer);
 
 	instantModeCheckBox = new QCheckBox(tr("Instant mode"));
+	instantModeCheckBox->setObjectName("instantMode");
 	instantModeCheckBox->setChecked(true);
 	instantModeCheckBox->setToolTip(tr("Changes are saved immediately"));
 	connect(instantModeCheckBox, SIGNAL(toggled(bool)), this, SLOT(instantModeEnabled(bool)));
@@ -326,6 +329,7 @@ void MainWindow::load(QString path, bool fromInclude)
 
 	QFileInfo fileInfo(path);
 	FilterTable* filterTable = addTab(fileInfo.fileName(), QDir::toNativeSeparators(fileInfo.absoluteFilePath()), path, lines);
+	recordDiskState(qobject_cast<QScrollArea*>(ui->tabWidget->widget(ui->tabWidget->count() - 1)), path);
 
 	connect(filterTable, SIGNAL(linesChanged()), this, SLOT(linesChanged()));
 
@@ -338,6 +342,14 @@ void MainWindow::load(QString path, bool fromInclude)
 	if (recentFiles.size() > 10)
 		recentFiles.removeLast();
 	updateRecentFiles();
+}
+
+void MainWindow::recordDiskState(QScrollArea* scrollArea, const QString& path)
+{
+	QFileInfo info(path);
+	scrollArea->setProperty("diskTracked", info.absoluteFilePath());
+	scrollArea->setProperty("diskMtimeMs", info.lastModified().toMSecsSinceEpoch());
+	scrollArea->setProperty("diskSize", info.size());
 }
 
 bool MainWindow::save(FilterTable* filterTable, QString path, bool analyze)
@@ -358,30 +370,61 @@ bool MainWindow::save(FilterTable* filterTable, QString path, bool analyze)
 		byteArray.append(line.toUtf8());
 	}
 
-	HANDLE hFile = INVALID_HANDLE_VALUE;
-	for (unsigned retry = 0; hFile == INVALID_HANDLE_VALUE; ++retry)
+	QScrollArea* scrollArea = nullptr;
+	for (int i = 0; i < ui->tabWidget->count(); ++i)
 	{
-		hFile = CreateFile(path.toStdWString().c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-		if (hFile == INVALID_HANDLE_VALUE)
+		auto page = qobject_cast<QScrollArea*>(ui->tabWidget->widget(i));
+		if (page && page->widget() == filterTable)
 		{
-			DWORD error = GetLastError();
-			if (error != ERROR_SHARING_VIOLATION || retry >= 100)
-			{
-				QMessageBox::critical(this, tr("Error"), tr("Error while writing configuration file: %0").arg(QString::fromStdWString(StringHelper::getSystemErrorString(error))));
-				return false;
-			}
-			Sleep(1);
+			scrollArea = page;
+			break;
 		}
 	}
-
-	unsigned long bytesWritten = 0;
-	BOOL written = WriteFile(hFile, byteArray.constData(), byteArray.length(), &bytesWritten, NULL);
-	CloseHandle(hFile);
-	if (!written || bytesWritten != byteArray.length())
-	{
-		QMessageBox::critical(this, tr("Error"), tr("Only %0/%1 bytes have been written!").arg(bytesWritten).arg(byteArray.length()));
+	if (!scrollArea)
 		return false;
+
+	const bool testing = qApp->property("testSettingsDir").isValid();
+	auto fail = [&](const QString& error) {
+		QString message = tr("Cannot save %1. %2").arg(path, error);
+		if (testing)
+			qWarning() << message;
+		else
+			QMessageBox::critical(this, tr("Error"), message);
+		return false;
+	};
+	QFileInfo info(path);
+	if (info.absoluteFilePath().compare(scrollArea->property("diskTracked").toString(), Qt::CaseInsensitive) == 0
+		&& (!info.exists() || info.lastModified().toMSecsSinceEpoch() != scrollArea->property("diskMtimeMs").toLongLong()
+			|| info.size() != scrollArea->property("diskSize").toLongLong()))
+	{
+		QString message = tr("%1 has changed on disk. Overwrite it?").arg(path);
+		if (testing)
+		{
+			qWarning() << message;
+			return false;
+		}
+		if (QMessageBox::warning(this, tr("File changed"), message, QMessageBox::Yes | QMessageBox::No,
+			QMessageBox::No) != QMessageBox::Yes)
+			return false;
 	}
+
+	for (unsigned attempt = 1;; ++attempt)
+	{
+		QSaveFile file(path);
+		file.setDirectWriteFallback(false);
+		if (!file.open(QIODevice::WriteOnly) || file.write(byteArray) != byteArray.size())
+		{
+			QString error = file.errorString();
+			file.cancelWriting();
+			return fail(error);
+		}
+		if (file.commit())
+			break;
+		if (attempt >= 20)
+			return fail(file.errorString());
+		Sleep(5);
+	}
+	recordDiskState(scrollArea, path);
 
 	qDebug("Saving took %.1f ms", timer.nsecsElapsed() / 1e6);
 
@@ -576,22 +619,25 @@ void MainWindow::linesChanged()
 
 bool MainWindow::on_tabWidget_tabCloseRequested(int index)
 {
-	if (askForClose(index))
-	{
-		QScrollArea* scrollArea = qobject_cast<QScrollArea*>(ui->tabWidget->widget(index));
-		if (scrollArea != NULL)
-		{
-			FilterTable* filterTable = qobject_cast<FilterTable*>(scrollArea->widget());
-			QString path = filterTable->getConfigPath();
-			recentFiles.removeAll(path);
-			recentFiles.prepend(path);
-			if (recentFiles.size() > 10)
-				recentFiles.removeLast();
-			updateRecentFiles();
-		}
+	if (!askForClose(index))
+		return false;
 
-		ui->tabWidget->removeTab(index);
+	QScrollArea* scrollArea = qobject_cast<QScrollArea*>(ui->tabWidget->widget(index));
+	if (scrollArea != NULL)
+	{
+		FilterTable* filterTable = qobject_cast<FilterTable*>(scrollArea->widget());
+		disconnect(filterTable, SIGNAL(linesChanged()), this, SLOT(linesChanged()));
+		QString path = filterTable->getConfigPath();
+		recentFiles.removeAll(path);
+		recentFiles.prepend(path);
+		if (recentFiles.size() > 10)
+			recentFiles.removeLast();
+		updateRecentFiles();
 	}
+
+	ui->tabWidget->removeTab(index);
+	if (scrollArea)
+		scrollArea->deleteLater();
 	return true;
 }
 
@@ -757,6 +803,8 @@ void MainWindow::instantModeEnabled(bool enabled)
 	{
 		for (int i = 0; i < ui->tabWidget->count(); i++)
 		{
+			if (!ui->tabWidget->tabText(i).endsWith('*'))
+				continue;
 			QScrollArea* scrollArea = qobject_cast<QScrollArea*>(ui->tabWidget->widget(i));
 			FilterTable* filterTable = qobject_cast<FilterTable*>(scrollArea->widget());
 

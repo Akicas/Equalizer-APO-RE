@@ -34,6 +34,10 @@ IIRFilter::IIRFilter(const vector<double>& coefficients)
 	if (coefficients.size() < 2)
 		return;
 
+	for (double value : coefficients)
+		if (!std::isfinite(value))
+			return;
+
 	const double a0 = coefficients[coefficients.size() / 2];
 	if (a0 == 0.0 || !std::isfinite(a0))
 		return;
@@ -95,7 +99,10 @@ void IIRFilter::process(float** output, float** input, unsigned frameCount)
 		if (!order)
 		{
 			for (unsigned j = 0; j < frameCount; ++j)
-				outputChannel[j] = (float)(b0 * inputChannel[j]);
+			{
+				float value = (float)(b0 * inputChannel[j]);
+				outputChannel[j] = std::isfinite(value) ? value : 0.0f;
+			}
 			continue;
 		}
 
@@ -105,6 +112,8 @@ void IIRFilter::process(float** output, float** input, unsigned frameCount)
 		for (unsigned j = 0; j < frameCount; j++)
 		{
 			double sample = inputChannel[j];
+			if (!std::isfinite(sample))
+				sample = 0.0;
 			double sum = b0 * sample;
 
 			for (unsigned k = order - 1; k > 0; k--)
@@ -123,6 +132,13 @@ void IIRFilter::process(float** output, float** input, unsigned frameCount)
 
 			sum += a[0] * yo[0];
 
+			if (!std::isfinite(sum) || !std::isfinite((float)sum))
+			{
+				memset(xo, 0, order * sizeof(double));
+				memset(yo, 0, order * sizeof(double));
+				outputChannel[j] = 0.0f;
+				continue;
+			}
 			xo[0] = sample;
 			yo[0] = sum;
 

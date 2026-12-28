@@ -34,7 +34,7 @@ public:
 		LOW_PASS, HIGH_PASS, BAND_PASS, NOTCH, ALL_PASS, PEAKING, LOW_SHELF, HIGH_SHELF
 	};
 
-	BiQuad() {}
+	BiQuad() : a{}, a0(1.0), x1(0), x2(0), y1(0), y2(0) {}
 	BiQuad(Type type, double dbGain, double freq, double srate, double bandwidthOrQOrS, bool isBandwidthOrS);
 
 	__forceinline
@@ -53,9 +53,16 @@ public:
 	__forceinline
 	double process(double sample)
 	{
+		if (!std::isfinite(sample))
+			sample = 0.0;
 		// changed order of additions leads to better pipelining
 		double result = a0 * sample + a[1] * x2 + a[0] * x1 - a[3] * y2 - a[2] * y1;
 
+		if (!std::isfinite(result))
+		{
+			x1 = x2 = y1 = y2 = 0.0;
+			return 0.0;
+		}
 		x2 = x1;
 		x1 = sample;
 

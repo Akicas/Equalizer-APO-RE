@@ -48,10 +48,11 @@ public:
 	void setPassThrough(bool enabled) { passThrough = enabled; }
 	void setDeviceInfo(bool capture, bool postMixInstalled, const std::wstring& deviceName, const std::wstring& connectionName, const std::wstring& deviceGuid, const std::wstring& deviceString);
 	void initialize(float sampleRate, unsigned inputChannelCount, unsigned realChannelCount, unsigned outputChannelCount, unsigned channelMask, unsigned maxFrameCount, const std::wstring& customPath = L"");
-	void loadConfig(const std::wstring& customPath = L"");
-	void loadConfigFile(const std::wstring& path);
+	bool loadConfig(const std::wstring& customPath = L"");
+	bool loadConfigFile(const std::wstring& path);
 	void watchFile(const std::wstring& path);
 	bool hasWatchedFilesChanged();
+	unsigned getAlgorithmicLatency() const { return algorithmicLatency.load(std::memory_order_relaxed); }
 	unsigned getReloadCount() const { return reloadCount.load(); }
 	void enableDirectoryWatching() { watchCustomDirectory = true; }
 	void watchRegistryKey(const std::wstring& key);
@@ -97,10 +98,25 @@ private:
 	{
 		bool exists;
 		ULONGLONG time, size;
+		bool operator==(const Fingerprint& other) const
+		{
+			return exists == other.exists && time == other.time && size == other.size;
+		}
 	};
 	static Fingerprint fingerprint(const std::wstring& path);
 	std::mutex filesMutex;
-	std::map<std::wstring, Fingerprint> watchedFiles;
+	std::map<std::wstring, Fingerprint> watchedFiles, stagedWatchedFiles, externalDeps;
+	std::unordered_set<std::wstring> stagedRegistryKeys, stagedConfigFiles;
+	std::vector<std::pair<std::wstring, std::wstring>> stagedConfigSignature, currentConfigSignature;
+	bool stagingLoad = false, loadFailed = false, reloadErrorLogged = false;
+	std::atomic<bool> retryNeeded{false};
+	void clearFilterInfos();
+
+	std::atomic<unsigned> algorithmicLatency{0};
+	unsigned pendingWarmup = 0;
+	bool pendingWarmupInitialized = false;
+	void blendPending(FilterConfiguration* pending, unsigned frameCount);
+	void activatePending(FilterConfiguration* pending);
 	float sampleRate;
 	// number of input channels that originally existed before child APO processing
 	unsigned inputChannelCount;
@@ -131,7 +147,7 @@ private:
 	CRITICAL_SECTION loadSection;
 	PrecisionTimer timer;
 	void* threadHandle;
-	void* shutdownEvent;
+	void* shutdownEvent = nullptr;
 	std::unordered_set<std::wstring> watchRegistryKeys;
 	bool lastInputWasSilent;
 };

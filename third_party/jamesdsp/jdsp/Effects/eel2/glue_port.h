@@ -407,7 +407,7 @@ static void *GLUE_realAddress(void *fn, void *fn_e, int32_t *size)
 #define EEL_BC_STACK_PUSH(type, val) (*(type *)(stackptr -= EEL_BC_STACK_POP_SIZE)) = (val)
 #define EEL_BC_STACK_POP() (stackptr += EEL_BC_STACK_POP_SIZE)
 #define EEL_BC_TRUE ((float*)(INT_PTR)1)
-static void GLUE_CALL_CODE(INT_PTR bp, INT_PTR cp, INT_PTR rt) 
+static int32_t GLUE_CALL_CODE(INT_PTR bp, INT_PTR cp, INT_PTR rt, int32_t *budget)
 {
   char __stack[EEL_BC_STACKSIZE];
   char *iptr = (char*)cp;
@@ -422,6 +422,8 @@ static void GLUE_CALL_CODE(INT_PTR bp, INT_PTR cp, INT_PTR rt)
   float *_fpstacktop=fpstack-1;
   for (;;)
   {
+    if (budget && --(*budget) <= 0)
+      return 1;
     EEL_BC_TYPE inst = *(EEL_BC_TYPE *)iptr;
     iptr += sizeof(EEL_BC_TYPE);
     switch (inst)
@@ -438,7 +440,7 @@ static void GLUE_CALL_CODE(INT_PTR bp, INT_PTR cp, INT_PTR rt)
       case EEL_BC_RET: 
         if (EEL_BC_STACK_POP() > __stack+EEL_BC_STACKSIZE) 
         {
-          return;
+          return 0;
         }
         iptr = *(void **)(stackptr - EEL_BC_STACK_POP_SIZE);
       break;

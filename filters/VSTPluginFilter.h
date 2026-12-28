@@ -54,6 +54,6 @@ private:
 	float** inputArray = NULL;
 	float** outputArray = NULL;
 	bool skipProcessing = false;
-	bool reportCrash = true;
+	std::wstring crashMessage;
 };
 #pragma AVRT_VTABLES_END

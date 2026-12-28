@@ -110,27 +110,57 @@ STDAPI DllRegisterServer()
 	return S_OK;
 }
 
+static wstring normalizePath(wstring path)
+{
+	if (path.size() >= 2 && path.front() == L'"' && path.back() == L'"')
+		path = path.substr(1, path.size() - 2);
+	wchar_t full[32768];
+	DWORD length = GetFullPathNameW(path.c_str(), ARRAYSIZE(full), full, nullptr);
+	if (!length || length >= ARRAYSIZE(full))
+		return {};
+	path.assign(full, length);
+	for (auto& ch : path)
+		if (ch == L'/') ch = L'\\';
+	while (!path.empty() && path.back() == L'\\')
+		path.pop_back();
+	return path;
+}
+
+static HRESULT unregisterOwned(const GUID& guid, const wstring& module)
+{
+	const wstring key = L"SOFTWARE\\Classes\\CLSID\\" + RegistryHelper::getGuidString(guid);
+	const wstring server = key + L"\\InprocServer32";
+	wchar_t path[32768];
+	DWORD bytes = sizeof(path);
+	auto missing = [](LSTATUS status) { return status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND; };
+	LSTATUS status = RegGetValueW(HKEY_LOCAL_MACHINE, server.c_str(), nullptr,
+		RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, path, &bytes);
+	if (status == ERROR_SUCCESS)
+	{
+		if (_wcsicmp(normalizePath(path).c_str(), module.c_str()) != 0)
+			return S_OK;
+	}
+	else if (!missing(status))
+		return HRESULT_FROM_WIN32(status);
+
+	for (auto subkey : {server.c_str(), key.c_str()})
+	{
+		status = RegDeleteKeyExW(HKEY_LOCAL_MACHINE, subkey, KEY_WOW64_64KEY, 0);
+		if (status != ERROR_SUCCESS && !missing(status))
+			return HRESULT_FROM_WIN32(status);
+	}
+	return UnregisterAPO(guid);
+}
+
 STDAPI DllUnregisterServer()
 {
-	try
-	{
-		wstring apoClsidString = RegistryHelper::getGuidString(EQUALIZERAPO_POST_MIX_GUID);
-
-		RegistryHelper::deleteKey(L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\" + apoClsidString + L"\\InprocServer32");
-		RegistryHelper::deleteKey(L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\" + apoClsidString);
-
-		apoClsidString = RegistryHelper::getGuidString(EQUALIZERAPO_PRE_MIX_GUID);
-
-		RegistryHelper::deleteKey(L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\" + apoClsidString + L"\\InprocServer32");
-		RegistryHelper::deleteKey(L"HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\" + apoClsidString);
-	}
-	catch (RegistryException e)
-	{
+	wchar_t filename[32768];
+	DWORD length = GetModuleFileNameW(hModule, filename, ARRAYSIZE(filename));
+	if (!length || length >= ARRAYSIZE(filename))
 		return E_FAIL;
-	}
-
-	HRESULT hr = UnregisterAPO(EQUALIZERAPO_POST_MIX_GUID);
-	UnregisterAPO(EQUALIZERAPO_PRE_MIX_GUID);
-
-	return hr;
+	const auto module = normalizePath(filename);
+	if (module.empty()) return E_FAIL;
+	HRESULT post = unregisterOwned(EQUALIZERAPO_POST_MIX_GUID, module);
+	HRESULT pre = unregisterOwned(EQUALIZERAPO_PRE_MIX_GUID, module);
+	return FAILED(post) ? post : pre;
 }

@@ -81,6 +81,10 @@ vector<wstring> CopyFilter::initialize(float sampleRate, unsigned maxFrameCount,
 				is.factor = (float)pow(10.0, s.factor / 20.0);
 			else
 				is.factor = (float)s.factor;
+			// A missing speaker contributes silence. Only an explicit constant
+			// may inject a DC value when there is no input channel.
+			if (!s.channel.empty() && is.channel == -1)
+				is.factor = 0.0f;
 		}
 	}
 

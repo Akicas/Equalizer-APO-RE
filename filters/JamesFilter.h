@@ -1,6 +1,7 @@
 #pragma once
 #include "IFilter.h"
 #include <memory>
+#include <cstdint>
 extern "C"
 {
     void *jamesCreate(float, unsigned, float *);
@@ -13,8 +14,11 @@ extern "C"
     void StereoEnhancementConstructor(void *);
     void StereoEnhancementSetParam(void *, float);
     void CompressorDestructor(void *);
+    unsigned CompressorGetLatency(void *);
+    unsigned CompressorGetWarmupFrames(void *);
     void CompressorProcess(void *, size_t);
     void LiveProgDestructor(void *);
+    int LiveProgProcessBudget(void *, size_t, int32_t *);
     void LiveProgProcess(void *, size_t);
     void StereoEnhancementDestructor(void *);
     void StereoEnhancementProcess(void *, size_t);
@@ -32,14 +36,23 @@ class JamesFilter : public IFilter
         Destroy destroy = nullptr;
         ~Pair();
     };
+  protected:
     std::vector<std::unique_ptr<Pair>> pairs;
     unsigned limit = 1;
+  private:
     Run run;
     Destroy destroy;
     virtual bool stereoPairsOnly() const { return false; }
     virtual void setup(void *) = 0;
 
   protected:
+    void *firstActiveState() const
+    {
+        for (const auto &pair : pairs)
+            if (pair->state)
+                return pair->state;
+        return nullptr;
+    }
     JamesFilter(Run r, Destroy d) : run(r), destroy(d)
     {
     }

@@ -18,6 +18,9 @@
 */
 
 #include "stdafx.h"
+#include <algorithm>
+#include <fstream>
+#include <filesystem>
 #ifdef DEBUG
 #include <stdlib.h>
 #include <crtdbg.h>
@@ -40,6 +43,19 @@
 #include "helpers/MemoryHelper.h"
 
 using namespace std;
+
+// libsndfile can reduce info.frames to the available bytes on a truncated WAV.
+static bool truncatedWave(const wstring& path)
+{
+	ifstream file(filesystem::path(path), ios::binary);
+	char header[12];
+	if (!file.read(header, sizeof(header)) || memcmp(header, "RIFF", 4) || memcmp(header + 8, "WAVE", 4))
+		return false;
+	uint32_t size;
+	memcpy(&size, header + 4, sizeof(size));
+	file.seekg(0, ios::end);
+	return size != UINT32_MAX && file.tellg() < streamoff(size) + 8;
+}
 
 int wmain(int argc, wchar_t** wideArgs)
 {
@@ -132,6 +148,11 @@ int wmain(int argc, wchar_t** wideArgs)
 			timer.start();
 
 			SF_INFO info = {};
+			if (truncatedWave(input))
+			{
+				fprintf(stderr, "Audio read failed: truncated RIFF/WAVE file\n");
+				return 1;
+			}
 			SNDFILE* inFile = sf_wchar_open(input.c_str(), SFM_READ, &info);
 			if (inFile == NULL)
 			{
@@ -154,7 +175,16 @@ int wmain(int argc, wchar_t** wideArgs)
 
 			sf_count_t numRead = 0;
 			while (numRead < frameCount)
-				numRead += sf_readf_float(inFile, buf.data() + numRead * channelCount, frameCount - numRead);
+			{
+				sf_count_t n = sf_readf_float(inFile, buf.data() + numRead * channelCount, frameCount - numRead);
+				if (n <= 0)
+				{
+					fprintf(stderr, "Audio read failed: %s\n", sf_strerror(inFile));
+					sf_close(inFile);
+					return 1;
+				}
+				numRead += n;
+			}
 
 			sf_close(inFile);
 			inFile = NULL;
@@ -269,11 +299,26 @@ int wmain(int argc, wchar_t** wideArgs)
 				return 1;
 			}
 
+			for (float& v : buf2)
+				v = std::clamp(v, -1.0f, 1.0f);
 			sf_count_t numWritten = 0;
 			while (numWritten < frameCount)
-				numWritten += sf_writef_float(outFile, buf2.data() + numWritten * channelCount, frameCount - numWritten);
+			{
+				sf_count_t n = sf_writef_float(outFile, buf2.data() + numWritten * channelCount, frameCount - numWritten);
+				if (n <= 0)
+				{
+					fprintf(stderr, "Audio write failed: %s\n", sf_strerror(outFile));
+					sf_close(outFile);
+					return 1;
+				}
+				numWritten += n;
+			}
 
-			sf_close(outFile);
+			if (sf_close(outFile) != 0)
+			{
+				fprintf(stderr, "Failed to close output file\n");
+				return 1;
+			}
 			outFile = NULL;
 		}
 

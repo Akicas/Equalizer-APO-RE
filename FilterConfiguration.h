@@ -46,13 +46,16 @@ public:
 	void read(float* input, unsigned frameCount);
 	void read(float** input, unsigned frameCount);
 	void process(unsigned frameCount);
-	unsigned doTransition(FilterConfiguration* nextConfig, unsigned frameCount, unsigned transitionCounter, unsigned transitionLength);
+	unsigned doTransition(FilterConfiguration* nextConfig, unsigned frameCount, unsigned transitionCounter, unsigned transitionLength, unsigned startFrame = 0);
 	void write(float* output, unsigned frameCount);
 	void write(float** output, unsigned frameCount);
 	float** getOutputSamples() {return allSamples;}
 	bool isEmpty();
 
+	unsigned getAlgorithmicLatency() const { return algorithmicLatency; }
+	unsigned getWarmupFrames() const { return warmupFrames; }
 private:
+	unsigned algorithmicLatency = 0, warmupFrames = 0;
 	unsigned realChannelCount;
 	unsigned outputChannelCount;
 	unsigned allChannelCount;

@@ -7757,10 +7757,14 @@ NSEEL_CODEHANDLE NSEEL_code_compile_ex(NSEEL_VMCTX _ctx, const char *_expression
 //------------------------------------------------------------------------------
 void NSEEL_code_execute(NSEEL_CODEHANDLE code)
 {
+	NSEEL_code_execute_budget(code, NULL);
+}
+int32_t NSEEL_code_execute_budget(NSEEL_CODEHANDLE code, int32_t *budget)
+{
 	codeHandleType *h = (codeHandleType *)code;
 	INT_PTR codeptr = (INT_PTR)h->code;
 	INT_PTR tabptr = (INT_PTR)h->workTable;
-	GLUE_CALL_CODE(tabptr, codeptr, (INT_PTR)h->ramPtr);
+	return GLUE_CALL_CODE(tabptr, codeptr, (INT_PTR)h->ramPtr, budget);
 }
 int32_t NSEEL_code_geterror_flag(NSEEL_VMCTX ctx)
 {
