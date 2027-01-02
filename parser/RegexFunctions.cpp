@@ -20,6 +20,7 @@
 #include "stdafx.h"
 #include <regex>
 
+#include "../helpers/StringHelper.h"
 #include "RegexFunctions.h"
 
 using namespace std;
@@ -40,15 +41,22 @@ void RegexSearchFunction::Eval(ptr_val_type& ret, const ptr_val_type* arg, int a
 	wstring regexString = arg[0]->GetString();
 	wstring string = arg[1]->GetString();
 
-	wregex regex(regexString);
-	wsmatch match;
-	bool found = regex_search(string, match, regex);
-
 	vector<Value> result;
-	if (found)
+	try
 	{
-		for (unsigned i = 0; i < match.size(); i++)
-			result.push_back(match.str(i));
+		wregex regex(regexString);
+		wsmatch match;
+		bool found = regex_search(string, match, regex);
+
+		if (found)
+		{
+			for (unsigned i = 0; i < match.size(); i++)
+				result.push_back(match.str(i));
+		}
+	}
+	catch (const std::regex_error& e)
+	{
+		throw ParserError(StringHelper::toWString(e.what(), CP_UTF8));
 	}
 
 	*ret = result;
@@ -82,8 +90,16 @@ void RegexReplaceFunction::Eval(ptr_val_type& ret, const ptr_val_type* arg, int 
 	wstring string = arg[1]->GetString();
 	wstring replacement = arg[2]->GetString();
 
-	wregex regex(regexString);
-	wstring result = regex_replace(string, regex, replacement);
+	wstring result;
+	try
+	{
+		wregex regex(regexString);
+		result = regex_replace(string, regex, replacement);
+	}
+	catch (const std::regex_error& e)
+	{
+		throw ParserError(StringHelper::toWString(e.what(), CP_UTF8));
+	}
 
 	*ret = result;
 }

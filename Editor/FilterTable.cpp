@@ -19,6 +19,7 @@
 
 #include <QDrag>
 #include <QMimeData>
+#include <memory>
 #include <QApplication>
 #include <QClipboard>
 #include <QLabel>
@@ -347,8 +348,16 @@ FilterTable::Item* FilterTable::addLine(const QString& line, FilterTable::Item* 
 
 void FilterTable::removeItem(FilterTable::Item* item)
 {
-	items.removeOne(item);
-	emit linesChanged();
+	if (items.removeOne(item))
+	{
+		selected.remove(item);
+		if (focused == item)
+			focused = NULL;
+		if (selectionStart == item)
+			selectionStart = NULL;
+		delete item;
+		emit linesChanged();
+	}
 }
 
 QMenu* FilterTable::createAddPopupMenu()
@@ -440,7 +449,9 @@ void FilterTable::paste()
 		}
 
 		QString text = mimeData->text();
-		QStringList textLines = text.split("\n");
+		text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+		text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+		QStringList textLines = text.split(QLatin1Char('\n'));
 		QList<QVariantMap> prefsList;
 		const FilterTableMimeData* filterTableMimeData = qobject_cast<const FilterTableMimeData*>(mimeData);
 		if (filterTableMimeData != NULL)
@@ -453,7 +464,7 @@ void FilterTable::paste()
 		{
 			QString line = textLines[i];
 			Item* item = new Item(line);
-			if (!prefsList.isEmpty())
+			if (i < prefsList.size())
 				item->prefs = prefsList[i];
 			selected.insert(item);
 			items.insert(dropRow++, item);
@@ -513,7 +524,7 @@ void FilterTable::updateChannels()
 
 void FilterTable::addActionTriggered()
 {
-	QMenu* menu = createAddPopupMenu();
+	std::unique_ptr<QMenu> menu(createAddPopupMenu());
 	QAction* addAction = qobject_cast<QAction*>(QObject::sender());
 	QToolBar* toolBar = qobject_cast<QToolBar*>(addAction->parentWidget());
 	QRect rect = toolBar->actionGeometry(addAction);
@@ -598,8 +609,10 @@ void FilterTable::savePreferences()
 		auto settings = editorSettings(EDITOR_PER_FILE_REGPATH);
 		settings.beginGroup(QString(configPath).replace('\\', '|'));
 		settings.setValue("rowPrefs", prefLines);
-		settings.setValue("scrollX", scrollArea->horizontalScrollBar()->value());
-		settings.setValue("scrollY", scrollArea->verticalScrollBar()->value());
+		const int scrollX = presetScrollX != -1 ? presetScrollX : (scrollArea != NULL ? scrollArea->horizontalScrollBar()->value() : 0);
+		const int scrollY = presetScrollY != -1 ? presetScrollY : (scrollArea != NULL ? scrollArea->verticalScrollBar()->value() : 0);
+		settings.setValue("scrollX", scrollX);
+		settings.setValue("scrollY", scrollY);
 		settings.endGroup();
 	}
 }
@@ -813,7 +826,9 @@ void FilterTable::dropEvent(QDropEvent* event)
 			event->setDropAction(Qt::MoveAction);
 
 		QString text = mimeData->text();
-		QStringList textLines = text.split("\n");
+		text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+		text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+		QStringList textLines = text.split(QLatin1Char('\n'));
 		QList<QVariantMap> prefsList;
 		const FilterTableMimeData* filterTableMimeData = qobject_cast<const FilterTableMimeData*>(mimeData);
 		if (filterTableMimeData != NULL)
@@ -830,7 +845,7 @@ void FilterTable::dropEvent(QDropEvent* event)
 		{
 			QString line = textLines[i];
 			Item* item = new Item(line);
-			if (!prefsList.isEmpty())
+			if (i < prefsList.size())
 				item->prefs = prefsList[i];
 			selected.insert(item);
 			items.insert(dropRow++, item);
@@ -901,7 +916,7 @@ void FilterTable::keyPressEvent(QKeyEvent* event)
 		}
 	}
 
-	if (event->key() == Qt::Key_Space)
+	if (event->key() == Qt::Key_Space && focused != NULL)
 	{
 		if (!(event->modifiers() & Qt::ControlModifier) || !selected.remove(focused))
 			selected.insert(focused);

@@ -75,13 +75,19 @@ void FrequencyPlotView::drawBackground(QPainter* painter, const QRectF& drawRect
 	double toDb = ceil(s->yToDb(rect.top()) / dbStep) * dbStep;
 
 	bool dark = GUIHelper::isDarkMode();
-	painter->setPen(dark ? QColor(90, 90, 90) : QColor(200, 200, 200));
+	QColor gridColor = dark ? QColor(QStringLiteral("#20232d")) : QColor(200, 200, 200);
+	QColor zeroDbColor = dark ? QColor(QStringLiteral("#3d4252")) : QColor(200, 200, 200);
+	painter->setPen(gridColor);
 	for (double db = fromDb; db <= toDb; db += dbStep)
 	{
 		double y = floor(s->dbToY(db)) + 0.5;
 		if (y != -1)
+		{
+			painter->setPen(abs(db) < 1e-6 ? zeroDbColor : gridColor);
 			painter->drawLine(topLeft.x(), y, bottomRight.x(), y);
+		}
 	}
+	painter->setPen(gridColor);
 
 	double fromHz = s->xToHz(rect.left());
 	double toHz = s->xToHz(rect.left() + rect.width());
@@ -176,6 +182,16 @@ void FrequencyPlotView::setScrollOffsets(int x, int y)
 	presetScrollY = y;
 }
 
+int FrequencyPlotView::scrollOffsetX() const
+{
+	return presetScrollX != -1 ? presetScrollX : horizontalScrollBar()->value();
+}
+
+int FrequencyPlotView::scrollOffsetY() const
+{
+	return presetScrollY != -1 ? presetScrollY : verticalScrollBar()->value();
+}
+
 void FrequencyPlotView::wheelEvent(QWheelEvent* event)
 {
 	event->accept();
@@ -193,6 +209,35 @@ void FrequencyPlotView::scrollContentsBy(int dx, int dy)
 		vRuler->update();
 }
 
+void FrequencyPlotView::applyPresetScroll()
+{
+	if (!isVisible() || viewport()->width() <= 0 || viewport()->height() <= 0)
+		return;
+
+	FrequencyPlotScene* s = scene();
+	if (presetScrollX != -1)
+	{
+		const bool scrollable = horizontalScrollBar()->maximum() > 0
+			|| (s && s->sceneRect().width() <= viewport()->width());
+		if (scrollable)
+		{
+			horizontalScrollBar()->setValue(presetScrollX);
+			presetScrollX = -1;
+		}
+	}
+
+	if (presetScrollY != -1)
+	{
+		const bool scrollable = verticalScrollBar()->maximum() > 0
+			|| (s && s->sceneRect().height() <= viewport()->height());
+		if (scrollable)
+		{
+			verticalScrollBar()->setValue(presetScrollY);
+			presetScrollY = -1;
+		}
+	}
+}
+
 void FrequencyPlotView::resizeEvent(QResizeEvent* event)
 {
 	QGraphicsView::resizeEvent(event);
@@ -201,6 +246,7 @@ void FrequencyPlotView::resizeEvent(QResizeEvent* event)
 	QMargins margins = viewportMargins();
 	hRuler->setGeometry(rect.x() - margins.left(), rect.y() + rect.height(), rect.width() + margins.left(), margins.bottom());
 	vRuler->setGeometry(rect.x() - margins.left(), rect.y(), margins.left(), rect.height() + margins.bottom());
+	applyPresetScroll();
 }
 
 void FrequencyPlotView::mousePressEvent(QMouseEvent* event)
@@ -232,16 +278,5 @@ void FrequencyPlotView::leaveEvent(QEvent*)
 void FrequencyPlotView::showEvent(QShowEvent* event)
 {
 	QGraphicsView::showEvent(event);
-
-	if (presetScrollX != -1)
-	{
-		horizontalScrollBar()->setValue(presetScrollX);
-		presetScrollX = -1;
-	}
-
-	if (presetScrollY != -1)
-	{
-		verticalScrollBar()->setValue(presetScrollY);
-		presetScrollY = -1;
-	}
+	applyPresetScroll();
 }

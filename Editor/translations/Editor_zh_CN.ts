@@ -174,7 +174,7 @@
     <message>
         <location filename="../guis/ChannelFilterGUIDialog.ui" line="27"/>
         <source>Speaker positions</source>
-        <translation>演讲者位置</translation>
+        <translation>扬声器位置</translation>
     </message>
     <message>
         <location filename="../guis/ChannelFilterGUIDialog.ui" line="33"/>
@@ -184,7 +184,7 @@
     <message>
         <location filename="../guis/ChannelFilterGUIDialog.ui" line="40"/>
         <source>C (Center)</source>
-        <translation>C（中心）</translation>
+        <translation>C（中置）</translation>
     </message>
     <message>
         <source>SUB (Subwoofer)</source>
@@ -1103,6 +1103,34 @@ Alexander Walch</source>
         <translation>语言</translation>
     </message>
     <message>
+        <source>Theme</source>
+        <translation>主题</translation>
+    </message>
+    <message>
+        <source>Follow system</source>
+        <translation>跟随系统</translation>
+    </message>
+    <message>
+        <source>Light</source>
+        <translation>浅色</translation>
+    </message>
+    <message>
+        <source>Cannot save %1. %2</source>
+        <translation>无法保存 %1。%2</translation>
+    </message>
+    <message>
+        <source>%1 has changed on disk. Overwrite it?</source>
+        <translation>%1 已在磁盘上被修改。是否覆盖？</translation>
+    </message>
+    <message>
+        <source>File changed</source>
+        <translation>文件已更改</translation>
+    </message>
+    <message>
+        <source>Dark</source>
+        <translation>深色</translation>
+    </message>
+    <message>
         <location filename="../MainWindow.ui" line="106"/>
         <location filename="../MainWindow.ui" line="628"/>
         <source>Toolbar</source>
@@ -1383,7 +1411,7 @@ Do you want to run the Configurator application to fix the problem?</source>
     <message>
         <location filename="../MainWindow.cpp" line="744"/>
         <source>%0 ms (%1 s.)</source>
-        <translation>%0 毫秒（%1 秒）</translation>
+        <translation>%0 毫秒（%1 采样）</translation>
     </message>
     <message>
         <source>%0 ms (%1 samples)</source>
@@ -1896,6 +1924,10 @@ Change the file permissions or copy the files to the config directory.</source>
     <message>
         <source>Syntax error at @sample section</source>
         <translation>@sample 段存在语法错误</translation>
+    </message>
+    <message>
+        <source>Execution budget exceeded at @init section</source>
+        <translation>@init 段超出执行预算上限</translation>
     </message>
 </context>
 <context>

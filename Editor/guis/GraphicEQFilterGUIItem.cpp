@@ -47,15 +47,30 @@ QPainterPath GraphicEQFilterGUIItem::shape() const
 
 void GraphicEQFilterGUIItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
 {
-    bool dark = GUIHelper::isDarkMode();
-    painter->setBrush(dark ? Qt::black : Qt::white);
-	if (isSelected())
-		painter->setBrush(QColor(38, 147, 255));
+	bool dark = GUIHelper::isDarkMode();
+	if (dark)
+	{
+		painter->setPen(QColor(QStringLiteral("#edb44c")));
+		painter->setBrush(QColor(QStringLiteral("#181a22")));
+		if (isSelected())
+		{
+			painter->setPen(QColor(QStringLiteral("#fae0a0")));
+			painter->setBrush(QColor(QStringLiteral("#d99b2e")));
+		}
+	}
+	else
+	{
+		painter->setBrush(Qt::white);
+		if (isSelected())
+			painter->setBrush(QColor(38, 147, 255));
+	}
 	painter->drawPath(shape());
 	if (index < 99)
 	{
-		if (isSelected())
-            painter->setPen(Qt::white);
+		if (dark)
+			painter->setPen(isSelected() ? QColor(QStringLiteral("#101116")) : QColor(QStringLiteral("#e4e6eb")));
+		else if (isSelected())
+			painter->setPen(Qt::white);
 
 		QFont font;
 		font.setPixelSize(GUIHelper::scale(9));

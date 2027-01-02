@@ -36,8 +36,20 @@ CommentFilterGUI::CommentFilterGUI(IFilterGUI* child, bool isComment)
 	ui->horizontalLayout->addWidget(child);
 
 	ui->actionPowerOn->setChecked(!isComment);
-	ui->toolBar->setIconSize(GUIHelper::scale(QSize(24, 24)));
+	if (GUIHelper::isDarkMode())
+	{
+		QIcon powerIcon;
+		powerIcon.addFile(QStringLiteral(":/icons/dark-mode/power_off.svg"), QSize(), QIcon::Normal, QIcon::Off);
+		powerIcon.addFile(QStringLiteral(":/icons/dark-mode/power_on.svg"), QSize(), QIcon::Normal, QIcon::On);
+		ui->actionPowerOn->setIcon(powerIcon);
+	}
+	ui->toolBar->setObjectName(QStringLiteral("powerToolBar"));
+	ui->toolBar->setAutoFillBackground(false);
+	ui->toolBar->setStyleSheet(GUIHelper::powerToolBarStyleSheet());
+	ui->toolBar->setIconSize(GUIHelper::scale(QSize(22, 22)));
+	ui->toolBar->setMinimumHeight(GUIHelper::scale(40));
 	ui->toolBar->addAction(ui->actionPowerOn);
+	ui->toolBar->ensurePolished();
 	ui->toolBar->updateMaximumHeight();
 
 	child->setEnabled(!isComment);

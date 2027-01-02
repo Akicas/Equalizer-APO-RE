@@ -17,6 +17,7 @@
 	51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 */
 
+#include <memory>
 #include <QToolBar>
 #include <QLineEdit>
 #include <QPainter>
@@ -100,38 +101,63 @@ void FilterTableRow::paintEvent(QPaintEvent*)
 	r = r.marginsAdded(QMarginsF(-1.5, -1.5, -1.5, -0.5));
 
 	bool dark = GUIHelper::isDarkMode();
+	bool isSelected = table->getSelectedItems().contains(item);
+	bool isFocused = table->getFocusedItem() == item;
 
 	QColor color;
-	if (table->getSelectedItems().contains(item))
+	if (dark)
 	{
-		if (table->getFocusedItem() == item)
-			color = dark ? QColor(44, 111, 222) : QColor(64, 136, 255);
+		if (isSelected)
+			color = isFocused ? QColor(QStringLiteral("#edb44c")) : QColor(QStringLiteral("#d99b2e"));
 		else
-			color = dark ? QColor(34, 86, 171) : QColor(97, 143, 219);
+			color = isFocused ? QColor(QStringLiteral("#5c4928")) : QColor(QStringLiteral("#242630"));
 	}
 	else
 	{
-		if (table->getFocusedItem() == item)
-			color = dark ? QColor(100, 100, 100) : QColor(160, 160, 160);
+		if (isSelected)
+			color = isFocused ? QColor(64, 136, 255) : QColor(97, 143, 219);
 		else
-			color = dark ? QColor(80, 80, 80) : QColor(180, 180, 180);
+			color = isFocused ? QColor(160, 160, 160) : QColor(180, 180, 180);
 	}
 	painter.setPen(color);
 
+	const qreal radius = dark ? 6.0 : 5.0;
 	QLinearGradient gradient(r.topLeft(), r.bottomLeft());
-	gradient.setColorAt(0, dark ? QColor(70,70,70) : QColor(255, 255, 255));
-	gradient.setColorAt(1, dark ? QColor(45,45,45) : QColor(230, 230, 230));
+	gradient.setColorAt(0, dark ? QColor(QStringLiteral("#181920")) : QColor(255, 255, 255));
+	gradient.setColorAt(1, dark ? QColor(QStringLiteral("#14151b")) : QColor(230, 230, 230));
 	painter.setBrush(gradient);
-	painter.drawRoundedRect(r, 5, 5);
+	painter.drawRoundedRect(r, radius, radius);
 
 	QRectF r2 = r;
 	r2.setRight(ui->labelNumber->geometry().right() - 0.5);
 
 	QLinearGradient gradient2(r2.topLeft(), r2.bottomLeft());
-	gradient2.setColorAt(0, dark ? color.darker(170) : color.darker(110));
-	gradient2.setColorAt(1, dark ? color.darker(220) : color.darker(150));
+	if (dark)
+	{
+		gradient2.setColorAt(0, isSelected ? QColor(QStringLiteral("#f0bc58")) : (isFocused ? QColor(QStringLiteral("#262833")) : QColor(QStringLiteral("#1b1d25"))));
+		gradient2.setColorAt(1, isSelected ? QColor(QStringLiteral("#d49424")) : (isFocused ? QColor(QStringLiteral("#1f212b")) : QColor(QStringLiteral("#161820"))));
+	}
+	else
+	{
+		gradient2.setColorAt(0, color.darker(110));
+		gradient2.setColorAt(1, color.darker(150));
+	}
 	painter.setBrush(gradient2);
-	painter.drawRoundedRect(r2, 5, 5);
+	painter.drawRoundedRect(r2, radius, radius);
+
+	const QColor numberColor = dark
+		? (isSelected
+			? QColor(QStringLiteral("#101116"))
+			: (isFocused ? QColor(QStringLiteral("#e4e6eb")) : QColor(QStringLiteral("#9aa0ae"))))
+		: QColor(Qt::white);
+	QPalette numPal = ui->labelNumber->palette();
+	if (numPal.color(QPalette::Active, QPalette::WindowText) != numberColor
+		|| numPal.color(QPalette::Inactive, QPalette::WindowText) != numberColor)
+	{
+		numPal.setColor(QPalette::Active, QPalette::WindowText, numberColor);
+		numPal.setColor(QPalette::Inactive, QPalette::WindowText, numberColor);
+		ui->labelNumber->setPalette(numPal);
+	}
 }
 
 void FilterTableRow::updateModel()
@@ -148,7 +174,7 @@ void FilterTableRow::updateModel()
 
 void FilterTableRow::on_actionAdd_triggered()
 {
-	QMenu* menu = table->createAddPopupMenu();
+	std::unique_ptr<QMenu> menu(table->createAddPopupMenu());
 	QRect rect = ui->toolBar->actionGeometry(ui->actionAdd);
 	QPoint p = ui->toolBar->mapToGlobal(QPoint(rect.x(), rect.y() + rect.height()));
 	QAction* action = menu->exec(p);
@@ -165,6 +191,7 @@ void FilterTableRow::on_actionAdd_triggered()
 void FilterTableRow::on_actionRemove_triggered()
 {
 	table->removeItem(item);
+	item = NULL;
 	table->updateGuis();
 }
 

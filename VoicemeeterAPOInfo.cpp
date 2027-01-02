@@ -50,9 +50,9 @@ typedef NTSTATUS(NTAPI* pfnNtQueryInformationProcess)(
 void VoicemeeterAPOInfo::prependInfos(vector<shared_ptr<AbstractAPOInfo>>& list)
 {
 	wstring voicemeeterDirectory;
-	if (RegistryHelper::keyExists(voicemeeterKeyPath))
+	if (RegistryHelper::keyExists(voicemeeterKeyPath) && RegistryHelper::valueExists(voicemeeterKeyPath, uninstallStringValueName))
 		voicemeeterDirectory = RegistryHelper::readValue(voicemeeterKeyPath, uninstallStringValueName);
-	else if (RegistryHelper::keyExists(voicemeeterWowKeyPath))
+	else if (RegistryHelper::keyExists(voicemeeterWowKeyPath) && RegistryHelper::valueExists(voicemeeterWowKeyPath, uninstallStringValueName))
 		voicemeeterDirectory = RegistryHelper::readValue(voicemeeterWowKeyPath, uninstallStringValueName);
 
 	if (voicemeeterDirectory.length() > 0)
@@ -101,7 +101,7 @@ void VoicemeeterAPOInfo::prependInfos(vector<shared_ptr<AbstractAPOInfo>>& list)
 		{
 			for (unsigned i = 0; i < outputCount; i++)
 			{
-				shared_ptr<VoicemeeterAPOInfo>& info = (shared_ptr<VoicemeeterAPOInfo>&)list[i];
+				shared_ptr<VoicemeeterAPOInfo> info = static_pointer_cast<VoicemeeterAPOInfo>(list[i]);
 				if (!anyInstalled || info->isInstalled())
 				{
 					info->defaultDevice = true;
@@ -286,8 +286,9 @@ void VoicemeeterAPOInfo::reinstall()
 
 wstring VoicemeeterAPOInfo::getStartupPath()
 {
-	PWSTR startupPath;
-	SHGetKnownFolderPath(FOLDERID_Startup, KF_FLAG_DONT_UNEXPAND, NULL, &startupPath);
+	PWSTR startupPath = NULL;
+	if (FAILED(SHGetKnownFolderPath(FOLDERID_Startup, KF_FLAG_DONT_UNEXPAND, NULL, &startupPath)) || startupPath == NULL)
+		return L"";
 	wstring result(startupPath);
 
 	CoTaskMemFree(startupPath);
@@ -368,11 +369,14 @@ vector<wstring> VoicemeeterAPOInfo::splitArgs(const wstring& argString)
 
 	if (argString.length() > 0)
 	{
-		int argc;
+		int argc = 0;
 		wchar_t** argv = CommandLineToArgvW(argString.c_str(), &argc);
-		for (int i = 0; i < argc; i++)
-			result.push_back(argv[i]);
-		LocalFree(argv);
+		if (argv != NULL)
+		{
+			for (int i = 0; i < argc; i++)
+				result.push_back(argv[i]);
+			LocalFree(argv);
+		}
 	}
 
 	return result;
@@ -405,6 +409,7 @@ void VoicemeeterAPOInfo::ensureVoicemeeterClientRunning()
 	HANDLE tokenHandle;
 	if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tokenHandle))
 		throw RegistryException(L"Error in OpenProcessToken while taking ownership");
+	SCOPE_EXIT{CloseHandle(tokenHandle); };
 
 	LUID luid;
 	if (!LookupPrivilegeValue(NULL, SE_DEBUG_NAME, &luid))
@@ -442,7 +447,7 @@ void VoicemeeterAPOInfo::ensureVoicemeeterClientRunning()
 		if (wcscmp(entry.szExeFile, clientFilename) == 0)
 		{
 			HANDLE processHandle = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_TERMINATE, FALSE, entry.th32ProcessID);
-			if (processHandle == INVALID_HANDLE_VALUE)
+			if (processHandle == NULL)
 				throw exception("Could not open process");
 			SCOPE_EXIT{CloseHandle(processHandle); };
 
@@ -466,6 +471,8 @@ void VoicemeeterAPOInfo::ensureVoicemeeterClientRunning()
 			wstring cmdLine(cmdLineBuf, processParams.CommandLine.Length / sizeof(wchar_t));
 
 			vector<wstring> processArgs = splitArgs(cmdLine);
+			if (processArgs.empty())
+				continue;
 			wstring path = processArgs.front();
 			processArgs.erase(processArgs.begin());
 

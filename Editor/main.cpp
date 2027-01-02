@@ -24,6 +24,7 @@
 #include <QSettings>
 #include <QStyleHints>
 #include "CustomStyle.h"
+#include "EditorSettings.h"
 #include "MainWindow.h"
 #include "helpers/TranslationHelper.h"
 #include "helpers/RegistryHelper.h"
@@ -44,16 +45,23 @@ int main(int argc, char* argv[])
 	qputenv("QT_ENABLE_HIGHDPI_SCALING", "0");
 
 	bool restart;
+	bool initialLaunch = true;
 	do
 	{
 		QApplication application(argc, argv);
 		if (application.arguments().contains("--self-test"))
 			return editorSelfTest();
-		if(GUIHelper::isDarkMode())
-			application.setStyle("fusion");
-		application.setStyle(new CustomStyle(application.style()));
+
+		QCommandLineParser parser;
+		QCommandLineOption themeOption(QStringLiteral("theme"), QStringLiteral("UI theme mode (system, light, dark)."), QStringLiteral("mode"));
+		parser.addOption(themeOption);
+		parser.parse(application.arguments());
 
 		QSettings settings(QString::fromWCharArray(EDITOR_REGPATH), QSettings::NativeFormat);
+		const QString themeSetting = (initialLaunch && parser.isSet(themeOption))
+			? parser.value(themeOption)
+			: settings.value("theme", QStringLiteral("system")).toString();
+		GUIHelper::applyTheme(application, GUIHelper::themeModeFromString(themeSetting));
 
 		QVariant languageValue = settings.value("language");
 		if (languageValue.isValid())
@@ -88,7 +96,6 @@ int main(int argc, char* argv[])
 		MainWindow w(configDir);
 		w.show();
 
-		QCommandLineParser parser;
 		parser.process(application);
 		QStringList args = parser.positionalArguments();
 		if (args.isEmpty() && w.isEmpty())
@@ -102,6 +109,7 @@ int main(int argc, char* argv[])
 		result = application.exec();
 
 		restart = w.shouldRestart();
+		initialLaunch = false;
 	}
 	while (restart);
 

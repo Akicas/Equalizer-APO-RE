@@ -12,6 +12,8 @@
 #include "helpers/LogHelper.h"
 #include "helpers/MemoryHelper.h"
 #include "helpers/RegistryHelper.h"
+#include "helpers/ChannelHelper.h"
+#include "helpers/VSTPluginLibrary.h"
 #include <objbase.h>
 #include <thread>
 #include <algorithm>
@@ -574,6 +576,104 @@ static void auditRegressionTests(const fs::path& dir)
         const auto expected = input;
         engine.process(output.data(), input.data(), frames);
         check(output == expected, config);
+    }
+
+    // GraphicEQ duplicate / non-positive frequencies must stay finite and non-silent.
+    {
+        const auto geqPath = dir / "graphiceq_dup.txt";
+        std::ofstream(geqPath) << "GraphicEQ: 0 5; -10 3; 1000 0; 1000 -6; 2000 2\n";
+        FilterEngine engine;
+        engine.initialize(48000, 2, 2, 2, 3, frames, geqPath.wstring());
+        std::vector<float> input(frames * 2), output(frames * 2);
+        for (unsigned i = 0; i < frames; ++i)
+        {
+            const float s = float(0.25 * sin(2.0 * M_PI * 1000.0 * i / 48000.0));
+            input[2 * i] = s;
+            input[2 * i + 1] = s;
+        }
+        engine.process(output.data(), input.data(), frames);
+        double energy = 0.0;
+        for (float v : output)
+        {
+            check(std::isfinite(v), "GraphicEQ duplicate freq non-finite");
+            energy += double(v) * double(v);
+        }
+        check(energy > 1e-3, "GraphicEQ duplicate freq muted output");
+    }
+
+    // ConvolutionConfig::parse must safely handle empty and whitespace-only strings.
+    check(ConvolutionConfig::parse(L"").path.empty(), "ConvolutionConfig empty");
+    check(ConvolutionConfig::parse(L"   \t\r\n ").path.empty(), "ConvolutionConfig whitespace");
+
+    // ChannelHelper::getChannelIndex must handle empty string safely.
+    check(ChannelHelper::getChannelIndex(L"", {L"L", L"R"}) == -1, "ChannelHelper empty word");
+
+    // ParameterArchive::getSerializedParameters must serialize wchar_t bytes, not sizeof(std::wstring).
+    {
+        LoudnessCorrectionFilter::FilterParameters params;
+        params.state = true;
+        params.referenceLevel = -10.0f;
+        params.referenceOffset = 5.0f;
+        params.attenuation = 0.5f;
+        auto bytes = params.serialize();
+        check(!bytes.empty() && bytes.size() % sizeof(wchar_t) == 0 && bytes.size() < 512, "ParameterArchive byte size");
+        std::wstring text(reinterpret_cast<const wchar_t*>(bytes.data()), bytes.size() / sizeof(wchar_t));
+        check(text.find(L"State") != std::wstring::npos && text.find(L"Attenuation") != std::wstring::npos, "ParameterArchive contents");
+        LoudnessCorrectionFilter::FilterParameters roundTrip(text);
+        check(roundTrip.isInitialized() && roundTrip.state == params.state
+            && roundTrip.referenceLevel == params.referenceLevel
+            && roundTrip.referenceOffset == params.referenceOffset, "ParameterArchive round-trip");
+    }
+
+    // Invalid regexes in If/Eval must throw ParserError (handled by FilterEngine), not crash.
+    {
+        const auto regexPath = dir / "invalid_regex.txt";
+        std::ofstream(regexPath)
+            << "If: regexSearch(\"[unclosed\", deviceName)\n"
+            << "Preamp: -12 dB\n"
+            << "EndIf:\n"
+            << "Eval: regexReplace(\"[unclosed\", \"a\", \"b\")\n"
+            << "Preamp: -6 dB\n";
+        FilterEngine engine;
+        engine.initialize(48000, 2, 2, 2, 3, frames, regexPath.wstring());
+        gain(engine, -6);
+    }
+
+    // Invalid BiQuad/Preamp/IIR parameters must pass through safely without NaN/crash/OOB.
+    {
+        const auto badFilterPath = dir / "invalid_filters.txt";
+        for (const char* cfg : {
+            "Filter: ON PK Fc -10 Hz Gain 6 dB Q 1",
+            "Filter: ON PK Fc . Hz Gain 6 dB Q 1",
+            "Filter: ON PK Fc 24000 Hz Gain 6 dB BW Oct 1",
+            "Filter: ON LS 24 dB Fc 100 Hz Gain 30 dB",
+            "Preamp: inf dB",
+            "Preamp: nan dB",
+            "Filter: ON IIR Order 2147483649 Coefficients 1 0 1 0"
+        })
+        {
+            std::ofstream(badFilterPath) << cfg << '\n';
+            FilterEngine engine;
+            engine.initialize(48000, 2, 2, 2, 3, frames, badFilterPath.wstring());
+            std::vector<float> input(frames * 2), output(frames * 2);
+            for (unsigned i = 0; i < input.size(); ++i)
+                input[i] = float(int(i % 17) - 8) / 16.0f;
+            engine.process(output.data(), input.data(), frames);
+            for (float v : output)
+                check(std::isfinite(v), cfg);
+            if (std::string(cfg).find("LS 24 dB") == std::string::npos)
+                check(output == input, cfg);
+        }
+    }
+
+    // Missing VST plugin must log safely (no std::wstring %s UB) and defaultPluginPath must not throw.
+    {
+        check(!VSTPluginLibrary::getDefaultPluginPath().empty(), "VST defaultPluginPath empty");
+        const auto vstPath = dir / "missing_vst.txt";
+        std::ofstream(vstPath) << "VSTPlugin: Library missing_plugin_does_not_exist.dll\n";
+        FilterEngine engine;
+        engine.initialize(48000, 2, 2, 2, 3, frames, vstPath.wstring());
+        gain(engine, 0);
     }
 }
 

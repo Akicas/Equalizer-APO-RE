@@ -63,7 +63,7 @@ function Invoke-LocalChange {
         if ($running) { Stop-Service Audiosrv }
         try {
             if ($deploy) {
-                Copy-ApoTree $dist $install @('/IS','/IT','/XD','config','/XF','*-Setup.exe')
+                Copy-ApoTree $dist $install @('/IS','/IT','/XD','config','/XF','*-Setup.exe','*-Portable.zip','SHA256SUMS.txt')
                 $cfg = "$install\config"
                 if ((Test-Path "$cfg\config.txt") -and !(Test-Path "$cfg\playback_config.txt")) {
                     Copy-Item "$cfg\config.txt" "$cfg\playback_config.txt"

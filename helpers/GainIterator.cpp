@@ -19,6 +19,7 @@
 
 #include "stdafx.h"
 #include <algorithm>
+#include <cmath>
 
 #include "GainIterator.h"
 
@@ -84,12 +85,16 @@ double GainIterator::gainAt(double freq)
 	}
 	else
 	{
-		double t = (log(freq) - logLeft) / logRightMinusLeft;
 		// to support dbGain == -INF for both nodes
 		if (nodeLeft->dbGain == nodeRight->dbGain)
 			dbGain = nodeLeft->dbGain;
+		else if (freq <= 0.0 || !isfinite(logRightMinusLeft) || logRightMinusLeft <= 0.0)
+			dbGain = nodeRight->dbGain;
 		else
+		{
+			double t = (log(freq) - logLeft) / logRightMinusLeft;
 			dbGain = nodeLeft->dbGain + t * (nodeRight->dbGain - nodeLeft->dbGain);
+		}
 	}
 
 	return dbGain;

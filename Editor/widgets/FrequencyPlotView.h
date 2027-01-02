@@ -44,6 +44,8 @@ public:
 
 	void zoom(int deltaX, int deltaY, int mouseX, int mouseY);
 	void setScrollOffsets(int x, int y);
+	int scrollOffsetX() const;
+	int scrollOffsetY() const;
 
 protected:
 	void wheelEvent(QWheelEvent* event) override;
@@ -55,6 +57,8 @@ protected:
 	void showEvent(QShowEvent* event) override;
 
 private:
+	void applyPresetScroll();
+
 	FrequencyPlotHRuler* hRuler;
 	FrequencyPlotVRuler* vRuler;
 	QPoint lastMousePos;

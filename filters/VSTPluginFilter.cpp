@@ -75,7 +75,8 @@ std::vector<std::wstring> VSTPluginFilter::initialize(float sampleRate, unsigned
 		}
 	}
 
-	prepareForProcessing(sampleRate, maxFrameCount);
+	if (!skipProcessing)
+		prepareForProcessing(sampleRate, maxFrameCount);
 
 	// 2 times for input and output
 	emptyChannelCount = 2 * (effectCount * effectChannelCount - channelCount);

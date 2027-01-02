@@ -27,6 +27,7 @@
 #include "DeviceAPOInfo.h"
 #include "VoicemeeterAPOInfo.h"
 
+#include "helpers/LogHelper.h"
 #include "helpers/StringHelper.h"
 #include "helpers/RegistryHelper.h"
 
@@ -88,10 +89,17 @@ vector<shared_ptr<AbstractAPOInfo>> DeviceAPOInfo::loadAllInfos(bool input)
 		wstring deviceGuidString = *it;
 
 		shared_ptr<DeviceAPOInfo> info = make_shared<DeviceAPOInfo>();
-		if (info->load(deviceGuidString, defaultDeviceGuid))
+		try
 		{
-			info->selectedInstallState = info->currentInstallState;
-			result.push_back(move(info));
+			if (info->load(deviceGuidString, defaultDeviceGuid))
+			{
+				info->selectedInstallState = info->currentInstallState;
+				result.push_back(move(info));
+			}
+		}
+		catch (RegistryException& e)
+		{
+			LogFStatic(L"Skipping device %s: %s", deviceGuidString.c_str(), e.getMessage().c_str());
 		}
 	}
 

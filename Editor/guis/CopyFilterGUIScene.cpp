@@ -30,6 +30,11 @@
 
 using namespace std;
 
+CopyFilterGUIScene::CopyFilterGUIScene(QWidget* parent)
+	: ChannelGraphScene(parent)
+{
+}
+
 void CopyFilterGUIScene::load(const vector<wstring>& channelNames, vector<Assignment> assignments)
 {
 	clear();
@@ -139,18 +144,23 @@ std::vector<Assignment> CopyFilterGUIScene::buildAssignments()
 	});
 
 	std::vector<Assignment> assignments;
-	QHash<QString, Assignment*> channelAssignmentMap;
+	QHash<QString, int> channelAssignmentMap;
 	for (CopyFilterGUIConnectionItem* connItem : connItems)
 	{
 		QString oc = connItem->getTarget()->getName();
-		Assignment* assignment = channelAssignmentMap.value(oc);
-		if (assignment == NULL)
+		auto it = channelAssignmentMap.find(oc);
+		int assignmentIndex;
+		if (it == channelAssignmentMap.end())
 		{
 			Assignment newAssignment;
 			newAssignment.targetChannel = oc.toStdWString();
+			assignmentIndex = (int)assignments.size();
 			assignments.push_back(newAssignment);
-			assignment = &assignments.back();
-			channelAssignmentMap.insert(oc, assignment);
+			channelAssignmentMap.insert(oc, assignmentIndex);
+		}
+		else
+		{
+			assignmentIndex = it.value();
 		}
 
 		QString ic = connItem->getSource()->getName();
@@ -158,7 +168,7 @@ std::vector<Assignment> CopyFilterGUIScene::buildAssignments()
 		summand.channel = ic.toStdWString();
 		summand.factor = connItem->getFactor();
 		summand.isDecibel = connItem->getIsDecibel();
-		assignment->sourceSum.push_back(summand);
+		assignments[assignmentIndex].sourceSum.push_back(summand);
 	}
 
 	return assignments;

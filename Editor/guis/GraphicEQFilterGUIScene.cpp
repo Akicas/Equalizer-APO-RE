@@ -90,6 +90,7 @@ void GraphicEQFilterGUIScene::removeNode(int index)
 	GraphicEQFilterGUIItem* item = items[index];
 	removeItem(item);
 	items.removeAt(index);
+	delete item;
 	for (int i = index; i < items.size(); i++)
 		items[i]->setIndex(i);
 	emit nodeRemoved(index);
@@ -295,12 +296,18 @@ void GraphicEQFilterGUIScene::keyPressEvent(QKeyEvent* event)
 					node.dbGain -= 1;
 					break;
 				case Qt::Key_Left:
+					if (getBandCount() != -1)
+						continue;
 					node.freq -= 1;
 					break;
 				case Qt::Key_Right:
+					if (getBandCount() != -1)
+						continue;
 					node.freq += 1;
 					break;
 				}
+				node.freq = std::clamp(node.freq, 1.0, 30000.0);
+				node.dbGain = std::clamp(node.dbGain, -100.0, 100.0);
 				setNode(index, node.freq, node.dbGain);
 			}
 		}

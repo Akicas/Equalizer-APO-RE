@@ -18,16 +18,34 @@
 */
 
 #include <QSize>
+#include <QString>
 
 #pragma once
+
+class QApplication;
+class QWidget;
 
 class GUIHelper
 {
 public:
+	enum class ThemeMode
+	{
+		System,
+		Light,
+		Dark
+	};
+
 	static QSize scale(QSize size);
 	static int scale(double pixel);
 	static double scaleZoom(double zoom);
 	static double invScale(int pixel);
 	static double invScaleZoom(double zoom);
-    static bool isDarkMode();
+	static void setThemeMode(ThemeMode mode);
+	static ThemeMode themeMode();
+	static ThemeMode themeModeFromString(const QString& value);
+	static QString themeModeToString(ThemeMode mode);
+	static bool isDarkMode();
+	static QString powerToolBarStyleSheet();
+	static void applyTheme(QApplication& app, ThemeMode mode);
+	static void applyWindowDarkTitleBar(QWidget* window);
 };

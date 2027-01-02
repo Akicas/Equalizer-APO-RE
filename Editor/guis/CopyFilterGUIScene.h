@@ -30,6 +30,7 @@ class CopyFilterGUIScene : public ChannelGraphScene
 	Q_OBJECT
 
 public:
+	explicit CopyFilterGUIScene(QWidget* parent = nullptr);
 	void load(const std::vector<std::wstring>& channelNames, std::vector<Assignment> assignments);
 	std::vector<Assignment> buildAssignments();
 
@@ -46,6 +47,6 @@ private slots:
 	void lineEditEditingCanceled();
 
 private:
-	QGraphicsItem* lastOutputItem;
-	QGraphicsProxyWidget* addProxyItem;
+	QGraphicsItem* lastOutputItem = nullptr;
+	QGraphicsProxyWidget* addProxyItem = nullptr;
 };

@@ -18,17 +18,21 @@
 */
 
 #include "stdafx.h"
+#include <mutex>
+#include <Shlwapi.h>
 #include "RegistryHelper.h"
 #include "LogHelper.h"
 #include "VSTPluginLibrary.h"
 
 using namespace std;
 
+static std::mutex libraryMutex;
 std::unordered_map<std::wstring, std::weak_ptr<VSTPluginLibrary>> VSTPluginLibrary::instanceMap;
 std::wstring VSTPluginLibrary::defaultPluginPath;
 
 std::shared_ptr<VSTPluginLibrary> VSTPluginLibrary::getInstance(const wstring& libPath)
 {
+	std::lock_guard<std::mutex> lock(libraryMutex);
 	shared_ptr<VSTPluginLibrary> ptr;
 
 	auto it = instanceMap.find(libPath);
@@ -49,9 +53,24 @@ std::shared_ptr<VSTPluginLibrary> VSTPluginLibrary::getInstance(const wstring& l
 
 wstring VSTPluginLibrary::getDefaultPluginPath()
 {
+	std::lock_guard<std::mutex> lock(libraryMutex);
 	if (defaultPluginPath == L"")
 	{
-		wstring installPath = RegistryHelper::readValue(APP_REGPATH, L"InstallPath");
+		wstring installPath;
+		try
+		{
+			installPath = RegistryHelper::readValue(APP_REGPATH, L"InstallPath");
+		}
+		catch (const RegistryException&)
+		{
+			wchar_t modulePath[MAX_PATH] = {};
+			DWORD len = GetModuleFileNameW(NULL, modulePath, ARRAYSIZE(modulePath));
+			if (len > 0 && len < ARRAYSIZE(modulePath))
+			{
+				PathRemoveFileSpecW(modulePath);
+				installPath = modulePath;
+			}
+		}
 		defaultPluginPath = installPath + L"\\VSTPlugins";
 	}
 

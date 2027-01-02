@@ -30,13 +30,13 @@ class DeviceSelector : public QDialog
 public:
 	DeviceSelector(QWidget* parent = nullptr);
 	void addDevices(std::vector<std::shared_ptr<AbstractAPOInfo>>& devices, QTreeWidgetItem* parentNode);
+	void reject() override;
 
 private:
 	void onDeviceSelectionChanged();
 	void onDeviceToggled(QTreeWidgetItem* item);
 	void onDeviceContextMenuRequested(const QPoint& pos);
 	void onDialogAccepted();
-	void onDialogRejected();
 	void finish(bool deviceUpdated);
 	void onCopyDeviceCommandClicked();
 	void onTroubleShootingToggled(bool on);

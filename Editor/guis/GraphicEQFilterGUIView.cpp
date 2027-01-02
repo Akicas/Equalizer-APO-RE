@@ -55,7 +55,7 @@ void GraphicEQFilterGUIView::drawBackground(QPainter* painter, const QRectF& rec
 			path.lineTo(x, y);
 		}
 	}
-    bool dark = GUIHelper::isDarkMode();
-    painter->setPen(dark ? Qt::white : Qt::black);
+	bool dark = GUIHelper::isDarkMode();
+	painter->setPen(dark ? QPen(QColor(QStringLiteral("#edb44c")), 1.6) : QPen(Qt::black));
 	painter->drawPath(path);
 }

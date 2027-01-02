@@ -91,7 +91,13 @@
      </property>
      <addaction name="separator"/>
     </widget>
+    <widget class="QMenu" name="menuTheme">
+     <property name="title">
+      <string>Theme</string>
+     </property>
+    </widget>
     <addaction name="menuLanguage"/>
+    <addaction name="menuTheme"/>
     <addaction name="separator"/>
     <addaction name="actionResetAllGlobalPreferences"/>
     <addaction name="actionResetAllFileSpecificPreferences"/>

@@ -17,9 +17,11 @@
 	51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 */
 
+#include <cmath>
 #include <vector>
 #include <QFileDialog>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QTextStream>
 
 #include "helpers/GainIterator.h"
@@ -30,7 +32,7 @@
 #include "GraphicEQFilterGUI.h"
 #include "ui_GraphicEQFilterGUI.h"
 
-static const double DEFAULT_TABLE_WIDTH = 119;
+static const double DEFAULT_TABLE_WIDTH = 136;
 static const double DEFAULT_VIEW_HEIGHT = 150;
 
 using namespace std;
@@ -41,8 +43,18 @@ GraphicEQFilterGUI::GraphicEQFilterGUI(GraphicEQFilter* filter, QString configPa
 	: ui(new Ui::GraphicEQFilterGUI), configPath(configPath)
 {
 	ui->setupUi(this);
-	if(GUIHelper::isDarkMode())
+	ui->tableWidget->setBackgroundRole(QPalette::Base);
+	if (GUIHelper::isDarkMode())
 	{
+		QPalette tablePalette = ui->tableWidget->palette();
+		tablePalette.setColor(QPalette::Active, QPalette::Highlight, QColor(QStringLiteral("#d99b2e")));
+		tablePalette.setColor(QPalette::Inactive, QPalette::Highlight, QColor(QStringLiteral("#332714")));
+		tablePalette.setColor(QPalette::Disabled, QPalette::Highlight, QColor(QStringLiteral("#d99b2e")));
+		tablePalette.setColor(QPalette::Active, QPalette::HighlightedText, QColor(QStringLiteral("#101116")));
+		tablePalette.setColor(QPalette::Inactive, QPalette::HighlightedText, QColor(QStringLiteral("#f2ca78")));
+		tablePalette.setColor(QPalette::Disabled, QPalette::HighlightedText, QColor(QStringLiteral("#101116")));
+		ui->tableWidget->setPalette(tablePalette);
+
 		ui->actionInvertResponse->setIcon(QIcon(":/icons/dark-mode/invert_response.svg"));
 		ui->actionNormalizeResponse->setIcon(QIcon(":/icons/dark-mode/normalize_response.svg"));
 		ui->actionResetResponse->setIcon(QIcon(":/icons/dark-mode/reset_response.svg"));
@@ -137,20 +149,24 @@ void GraphicEQFilterGUI::loadPreferences(const QVariantMap& prefs)
 
 void GraphicEQFilterGUI::storePreferences(QVariantMap& prefs)
 {
-	if (GUIHelper::invScale(ui->tableWidget->width()) != DEFAULT_TABLE_WIDTH)
-		prefs.insert("tableWidth", GUIHelper::invScale(ui->tableWidget->width()));
-	if (GUIHelper::invScale(ui->graphicsView->height()) != DEFAULT_VIEW_HEIGHT)
-		prefs.insert("viewHeight", GUIHelper::invScale(ui->graphicsView->height()));
+	const int tableWidth = ui->tableWidget->minimumWidth() == ui->tableWidget->maximumWidth()
+		? ui->tableWidget->minimumWidth()
+		: ui->tableWidget->width();
+	if (GUIHelper::invScale(tableWidth) != DEFAULT_TABLE_WIDTH)
+		prefs.insert("tableWidth", GUIHelper::invScale(tableWidth));
+	const int viewHeight = ui->graphicsView->minimumHeight() == ui->graphicsView->maximumHeight()
+		? ui->graphicsView->minimumHeight()
+		: ui->graphicsView->height();
+	if (GUIHelper::invScale(viewHeight) != DEFAULT_VIEW_HEIGHT)
+		prefs.insert("viewHeight", GUIHelper::invScale(viewHeight));
 	if (GUIHelper::invScaleZoom(scene->getZoomX()) != 1.0)
 		prefs.insert("zoomX", GUIHelper::invScaleZoom(scene->getZoomX()));
 	if (GUIHelper::invScaleZoom(scene->getZoomY()) != 1.0)
 		prefs.insert("zoomY", GUIHelper::invScaleZoom(scene->getZoomY()));
-	QScrollBar* hScrollBar = ui->graphicsView->horizontalScrollBar();
-	int value = hScrollBar->value();
+	int value = ui->graphicsView->scrollOffsetX();
 	if (value != round(scene->hzToX(20)))
 		prefs.insert("scrollX", GUIHelper::invScale(value));
-	QScrollBar* vScrollBar = ui->graphicsView->verticalScrollBar();
-	value = vScrollBar->value();
+	value = ui->graphicsView->scrollOffsetY();
 	if (value != round(scene->dbToY(22)))
 		prefs.insert("scrollY", GUIHelper::invScale(value));
 }
@@ -220,18 +236,22 @@ void GraphicEQFilterGUI::selectRow(int index, bool select)
 
 void GraphicEQFilterGUI::on_tableWidget_cellChanged(int row, int column)
 {
+	if (row < 0 || row >= (int)scene->getNodes().size())
+		return;
+
 	if (column == 0)
 	{
 		QTableWidgetItem* freqItem = ui->tableWidget->item(row, 0);
 		bool ok;
 		double freq = freqItem->text().toDouble(&ok);
-		if (ok)
+		if (ok && std::isfinite(freq) && freq >= 1.0 && freq <= 30000.0)
 		{
 			double gain = scene->getNodes()[row].dbGain;
 			scene->setNode(row, freq, gain);
 		}
 		else
 		{
+			QSignalBlocker blocker(ui->tableWidget);
 			freq = scene->getNodes()[row].freq;
 			freqItem->setText(QString("%0").arg(freq));
 		}
@@ -241,13 +261,14 @@ void GraphicEQFilterGUI::on_tableWidget_cellChanged(int row, int column)
 		QTableWidgetItem* gainItem = ui->tableWidget->item(row, 1);
 		bool ok;
 		double gain = gainItem->text().toDouble(&ok);
-		if (ok)
+		if (ok && std::isfinite(gain) && gain >= -100.0 && gain <= 100.0)
 		{
 			double freq = scene->getNodes()[row].freq;
 			scene->setNode(row, freq, gain);
 		}
 		else
 		{
+			QSignalBlocker blocker(ui->tableWidget);
 			gain = scene->getNodes()[row].dbGain;
 			gainItem->setText(QString("%0").arg(gain));
 		}
@@ -343,13 +364,16 @@ void GraphicEQFilterGUI::on_actionImport_triggered()
 							match = it.next();
 							QString gainString = match.captured();
 							double gain = gainString.toDouble(&ok);
-							if (ok)
+							if (ok && std::isfinite(freq) && freq >= 1.0 && freq <= 30000.0
+								&& std::isfinite(gain) && gain >= -100.0 && gain <= 100.0)
 								newNodes.push_back(FilterNode(freq, gain));
 						}
 					}
 				}
 			}
 		}
+		if (newNodes.empty())
+			return;
 		sort(newNodes.begin(), newNodes.end());
 
 		scene->setNodes(newNodes);

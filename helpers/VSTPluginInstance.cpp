@@ -98,8 +98,9 @@ static intptr_t callback(AEffect* effect, int32_t opcode, int32_t index, intptr_
 			printf("VST canDo: %s\n", s);
 			fflush(stdout);
 #endif
-			if (strcmp(s, "startStopProcess") == 0 ||
-				strcmp(s, "sizeWindow") == 0)
+			if (s != NULL &&
+				(strcmp(s, "startStopProcess") == 0 ||
+				strcmp(s, "sizeWindow") == 0))
 				return 1;
 		}
 		return 0;
@@ -272,6 +273,7 @@ void VSTPluginInstance::writeToEffect(const std::wstring& chunkData, const std::
 		for (int i = 0; i < effect->numParams; i++)
 		{
 			char buf[256];
+			buf[0] = '\0';
 			effect->dispatcher(effect, effGetParamName, i, 0, buf, 0.0f);
 			buf[255] = '\0'; // just to be sure
 			wstring name = StringHelper::toWString(buf, CP_UTF8);
@@ -294,18 +296,22 @@ void VSTPluginInstance::readFromEffect(std::wstring& chunkData, std::unordered_m
 	{
 		BYTE* chunk = NULL;
 		int size = (int)effect->dispatcher(effect, effGetChunk, 1, 0, &chunk, 0.0f);
-		DWORD stringLength = 0;
-		CryptBinaryToStringW(chunk, size, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, NULL, &stringLength);
-		wchar_t* string = new wchar_t[stringLength];
-		if (CryptBinaryToStringW(chunk, size, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, string, &stringLength) == TRUE)
-			chunkData = string;
-		delete[] string;
+		if (chunk != NULL && size > 0)
+		{
+			DWORD stringLength = 0;
+			CryptBinaryToStringW(chunk, size, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, NULL, &stringLength);
+			wchar_t* string = new wchar_t[stringLength];
+			if (CryptBinaryToStringW(chunk, size, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF, string, &stringLength) == TRUE)
+				chunkData = string;
+			delete[] string;
+		}
 	}
 	else
 	{
 		for (int i = 0; i < effect->numParams; i++)
 		{
 			char buf[256];
+			buf[0] = '\0';
 			effect->dispatcher(effect, effGetParamName, i, 0, buf, 0.0f);
 			buf[255] = '\0'; // just to be sure
 			float value = effect->getParameter(effect, i);
@@ -353,13 +359,21 @@ void VSTPluginInstance::startEditing(HWND hWnd, short* width, short* height)
 	if (effect == NULL)
 		return;
 
-	VstRect* rect;
+	VstRect* rect = NULL;
 	effect->dispatcher(effect, effEditGetRect, 0, 0, &rect, 0.0f);
 	effect->dispatcher(effect, effEditOpen, 0, 0, hWnd, 0.0f);
 	effect->dispatcher(effect, effEditGetRect, 0, 0, &rect, 0.0f);
 
-	*width = rect->right - rect->left;
-	*height = rect->bottom - rect->top;
+	if (rect != NULL)
+	{
+		*width = rect->right - rect->left;
+		*height = rect->bottom - rect->top;
+	}
+	else
+	{
+		*width = 0;
+		*height = 0;
+	}
 }
 
 void VSTPluginInstance::doIdle()

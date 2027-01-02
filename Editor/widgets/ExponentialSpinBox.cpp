@@ -32,16 +32,19 @@ void ExponentialSpinBox::stepBy(int steps)
 	qint64 v = value();
 	if (steps > 0)
 	{
-		v <<= steps;
-		if (v > maximum())
-			v = maximum();
+		for (int i = 0; i < steps && v < maximum(); ++i)
+			v = v > 0 ? (v << 1) : 1;
 	}
-	else
+	else if (steps < 0)
 	{
-		v >>= -steps;
-		if (v < minimum())
-			v = minimum();
+		for (int i = 0; i < -steps && v > minimum(); ++i)
+			v >>= 1;
 	}
+
+	if (v > maximum())
+		v = maximum();
+	if (v < minimum())
+		v = minimum();
 
 	setValue((int)v);
 }
@@ -49,6 +52,8 @@ void ExponentialSpinBox::stepBy(int steps)
 int ExponentialSpinBox::valueFromText(const QString& text) const
 {
 	int value = QSpinBox::valueFromText(text);
-	value = exp2(round(log2(value)));
+	if (value <= 0)
+		return minimum();
+	value = (int)exp2(round(log2((double)value)));
 	return value;
 }

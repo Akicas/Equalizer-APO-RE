@@ -52,7 +52,7 @@ void FrequencyPlotVRuler::paintEvent(QPaintEvent*)
 	double toDb = ceil(s->yToDb(bottomRight.y()) / dbStep) * dbStep;
 
 	bool dark = GUIHelper::isDarkMode();
-	painter.setPen(dark ? QColor(200, 200, 200) : QColor(50, 50, 50));
+	painter.setPen(dark ? QColor(QStringLiteral("#9aa0ae")) : QColor(50, 50, 50));
 	for (double db = toDb; db <= fromDb; db += dbStep)
 	{
 		if (abs(db) < 1e-6)
@@ -84,10 +84,10 @@ void FrequencyPlotVRuler::paintEvent(QPaintEvent*)
 			rightTriangle.lineTo(QPoint(rect.right() + 4, center + 1));
 			path = path.united(rightTriangle);
 
-			painter.setPen(dark ? QColor(200,200,200) : Qt::black);
-			painter.setBrush(dark ? Qt::black : Qt::white);
+			painter.setPen(dark ? QColor(QStringLiteral("#454a5c")) : QColor(Qt::black));
+			painter.setBrush(dark ? QColor(QStringLiteral("#1c1e27")) : QColor(Qt::white));
 			painter.drawPath(path);
-			painter.setPen(dark ? QColor(147,161,229) : Qt::blue);
+			painter.setPen(dark ? QColor(QStringLiteral("#edb44c")) : QColor(Qt::blue));
 			painter.drawText(0, center, width() - 2, 0, Qt::TextDontClip | Qt::AlignCenter, text);
 		}
 	}

@@ -30,6 +30,14 @@ ConvolutionFilterGUI::ConvolutionFilterGUI(const QString& configPath, unsigned d
 	: ui(new Ui::ConvolutionFilterGUI), deviceSampleRate(deviceSampleRate), deviceChannels(deviceChannels)
 {
 	ui->setupUi(this);
+	if (qApp && qApp->palette().color(QPalette::Window).lightness() < 128)
+	{
+		const QColor errorColor(QStringLiteral("#f4708a"));
+		QPalette pal = ui->labelError->palette();
+		pal.setColor(QPalette::Active, QPalette::WindowText, errorColor);
+		pal.setColor(QPalette::Inactive, QPalette::WindowText, errorColor);
+		ui->labelError->setPalette(pal);
+	}
 
 	this->configPath = configPath;
 	auto config = ConvolutionConfig::parse(parameters.toStdWString());

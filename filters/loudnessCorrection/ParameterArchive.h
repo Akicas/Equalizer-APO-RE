@@ -59,6 +59,16 @@ template<> struct to_WString_type_traits<std::wstring>
 	static inline std::wstring cast_ToWString(const std::wstring& input) {return input;}
 };
 
+template<> struct to_WString_type_traits<const wchar_t*>
+{
+	static inline std::wstring cast_ToWString(const wchar_t* const& input) {return input ? std::wstring(input) : std::wstring();}
+};
+
+template<size_t N> struct to_WString_type_traits<wchar_t[N]>
+{
+	static inline std::wstring cast_ToWString(const wchar_t (&input)[N]) {return std::wstring(input);}
+};
+
 template<typename type> struct from_WString_type_traits
 {
 	static inline type cast_fromWString(const std::wstring& input) {return (type)wcstod(input.c_str(), NULL);}
@@ -123,9 +133,10 @@ public:
 
 	std::vector<char> getSerializedParameters()
 	{
-		size_t noBytes = _serializedParamters.length() * sizeof(std::wstring);
+		size_t noBytes = _serializedParamters.length() * sizeof(wchar_t);
 		std::vector<char> outputParameter(noBytes);
-		CopyMemory(&outputParameter[0], reinterpret_cast<char*>(&_serializedParamters[0]), noBytes);
+		if (noBytes > 0)
+			CopyMemory(outputParameter.data(), _serializedParamters.data(), noBytes);
 		return outputParameter;
 	}
 

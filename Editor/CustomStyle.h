@@ -28,6 +28,11 @@ class CustomStyle : public QProxyStyle
 public:
 	CustomStyle(QStyle* style);
 
+	void polish(QPalette& palette) override;
+	void polish(QWidget* widget) override;
+	void unpolish(QWidget* widget) override;
+	void drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter, const QWidget* widget = nullptr) const override;
+	void drawComplexControl(ComplexControl control, const QStyleOptionComplex* option, QPainter* painter, const QWidget* widget = nullptr) const override;
 	int pixelMetric(PixelMetric metric, const QStyleOption* option, const QWidget* widget) const override;
 	QIcon standardIcon(StandardPixmap standardIcon, const QStyleOption *option = nullptr, const QWidget *widget = nullptr) const override;
 };

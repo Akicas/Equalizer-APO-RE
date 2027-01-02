@@ -23,7 +23,8 @@
 
 using namespace std;
 
-ChannelFilterGUIScene::ChannelFilterGUIScene()
+ChannelFilterGUIScene::ChannelFilterGUIScene(QWidget* parent)
+	: ChannelGraphScene(parent)
 {
 }
 

@@ -33,7 +33,7 @@ CopyFilterGUI::CopyFilterGUI(CopyFilter* filter, FilterTable* filterTable)
 {
 	ui->setupUi(this);
 
-	scene = new CopyFilterGUIScene;
+	scene = new CopyFilterGUIScene(ui->graphicsView);
 	ui->graphicsView->setScene(scene);
 	ui->graphicsView->setBackgroundRole(QPalette::Window);
 
@@ -158,12 +158,12 @@ void CopyFilterGUI::store(QString& command, QString& parameters)
 			if (hasChannel)
 				parameters += QString::fromStdWString(summand.channel);
 		}
-
-		if (ui->tabWidget->currentIndex() == 0)
-			ui->form->load(assignments);
-		else
-			scene->load(inputChannelNames, assignments);
 	}
+
+	if (ui->tabWidget->currentIndex() == 0)
+		ui->form->load(assignments);
+	else
+		scene->load(inputChannelNames, assignments);
 }
 
 void CopyFilterGUI::loadPreferences(const QVariantMap& prefs)

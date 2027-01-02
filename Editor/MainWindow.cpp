@@ -78,6 +78,28 @@ MainWindow::MainWindow(QDir configDir, QWidget* parent)
 	ui->setupUi(this);
 	resize(GUIHelper::scale(QSize(1024, 768)));
 
+	if (GUIHelper::isDarkMode())
+	{
+		auto applyMetricPalette = [](QLabel* label) {
+			QPalette pal = label->palette();
+			for (QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled})
+			{
+				pal.setColor(group, QPalette::Dark, QColor(QStringLiteral("#f4708a")));
+				pal.setColor(group, QPalette::Midlight, QColor(QStringLiteral("#f5c16c")));
+			}
+			for (QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive})
+			{
+				const QColor fg(QStringLiteral("#e4e6eb"));
+				pal.setColor(group, QPalette::Text, fg);
+				pal.setColor(group, QPalette::ButtonText, fg);
+				pal.setColor(group, QPalette::WindowText, fg);
+			}
+			label->setPalette(pal);
+		};
+		applyMetricPalette(ui->peakGainValueLabel);
+		applyMetricPalette(ui->cpuUsageValueLabel);
+	}
+
 	LogHelper::set(stderr, true, false, false);
 
 	QString version = QString("%0.%1").arg(MAJOR).arg(MINOR);
@@ -168,6 +190,19 @@ MainWindow::MainWindow(QDir configDir, QWidget* parent)
 		action->setData(language);
 		action->setCheckable(true);
 		connect(action, SIGNAL(triggered(bool)), this, SLOT(languageSelected(bool)));
+	}
+
+	const QList<QPair<GUIHelper::ThemeMode, QString>> themes = {
+		{GUIHelper::ThemeMode::System, tr("Follow system")},
+		{GUIHelper::ThemeMode::Light, tr("Light")},
+		{GUIHelper::ThemeMode::Dark, tr("Dark")},
+	};
+	for (const auto& entry : themes)
+	{
+		QAction* action = ui->menuTheme->addAction(entry.second);
+		action->setData(GUIHelper::themeModeToString(entry.first));
+		action->setCheckable(true);
+		connect(action, SIGNAL(triggered(bool)), this, SLOT(themeSelected(bool)));
 	}
 
 	loadPreferences();
@@ -468,6 +503,12 @@ void MainWindow::closeEvent(QCloseEvent* event)
 	}
 }
 
+void MainWindow::showEvent(QShowEvent* event)
+{
+	QMainWindow::showEvent(event);
+	GUIHelper::applyWindowDarkTitleBar(this);
+}
+
 QString MainWindow::roleLabel(bool capture) const
 {
 	return capture ? tr("[Capture] ") : tr("[Playback] ");
@@ -588,6 +629,8 @@ void MainWindow::channelConfigurationSelected(int index)
 void MainWindow::linesChanged()
 {
 	FilterTable* filterTable = qobject_cast<FilterTable*>(sender());
+	if (!filterTable)
+		return;
 
 	if (instantModeCheckBox->isChecked())
 	{
@@ -609,6 +652,8 @@ void MainWindow::linesChanged()
 			break;
 		}
 	}
+	if (tabIndex < 0)
+		return;
 	QString tabText = ui->tabWidget->tabText(tabIndex);
 	if (!tabText.endsWith('*'))
 	{
@@ -628,11 +673,14 @@ bool MainWindow::on_tabWidget_tabCloseRequested(int index)
 		FilterTable* filterTable = qobject_cast<FilterTable*>(scrollArea->widget());
 		disconnect(filterTable, SIGNAL(linesChanged()), this, SLOT(linesChanged()));
 		QString path = filterTable->getConfigPath();
-		recentFiles.removeAll(path);
-		recentFiles.prepend(path);
-		if (recentFiles.size() > 10)
-			recentFiles.removeLast();
-		updateRecentFiles();
+		if (!path.isEmpty())
+		{
+			recentFiles.removeAll(path);
+			recentFiles.prepend(path);
+			if (recentFiles.size() > 10)
+				recentFiles.removeLast();
+			updateRecentFiles();
+		}
 	}
 
 	ui->tabWidget->removeTab(index);
@@ -935,6 +983,33 @@ void MainWindow::languageSelected(bool selected)
 	}
 }
 
+void MainWindow::themeSelected(bool selected)
+{
+	QAction* action = qobject_cast<QAction*>(sender());
+	if (!selected)
+	{
+		action->setChecked(true);
+		return;
+	}
+
+	if (QMessageBox::question(this, tr("Restart required"), tr("Configuration Editor will be restarted to apply the changed settings. Proceed?")) == QMessageBox::Yes)
+	{
+		auto settings = editorSettings(EDITOR_REGPATH);
+		const QString value = action->data().toString();
+		if (value == QStringLiteral("system"))
+			settings.remove("theme");
+		else
+			settings.setValue("theme", value);
+
+		restart = true;
+		close();
+	}
+	else
+	{
+		action->setChecked(false);
+	}
+}
+
 void MainWindow::on_actionResetAllGlobalPreferences_triggered()
 {
 	if (QMessageBox::question(this, tr("Restart required"), tr("Configuration Editor will be restarted to apply the changed settings. Proceed?")) == QMessageBox::Yes)
@@ -1142,7 +1217,8 @@ void MainWindow::loadPreferences()
 	ui->graphicsView->setScrollOffsets(scrollX, scrollY);
 
 	QVariant openFilesValue = settings.value("openFiles");
-	int tabIndex = settings.value("tabIndex").toInt();
+	int savedTabIndex = settings.value("tabIndex").toInt();
+	int restoredTabIndex = savedTabIndex;
 	if (openFilesValue.isValid())
 	{
 		QStringList fileList = openFilesValue.toStringList();
@@ -1164,11 +1240,11 @@ void MainWindow::loadPreferences()
 			restoredRole = i < roles.size() ? roles[i].toInt() : -1;
 			load(fileList[i]);
 			restoredRole = -1;
-			if (i == tabIndex)
-				tabIndex = ui->tabWidget->currentIndex();
+			if (i == savedTabIndex)
+				restoredTabIndex = ui->tabWidget->currentIndex();
 		}
 	}
-	ui->tabWidget->setCurrentIndex(tabIndex);
+	ui->tabWidget->setCurrentIndex(restoredTabIndex);
 	recentFiles = settings.value("recentFiles").toStringList();
 	updateRecentFiles();
 
@@ -1181,6 +1257,10 @@ void MainWindow::loadPreferences()
 
 	for (QAction* action : ui->menuLanguage->actions())
 		action->setChecked(action->data().toInt() == language);
+
+	const QString themeValue = GUIHelper::themeModeToString(GUIHelper::themeMode());
+	for (QAction* action : ui->menuTheme->actions())
+		action->setChecked(action->data().toString() == themeValue);
 
 	// load window state after initializing channels as it may trigger on_analysisDockWidget_visibilityChanged when analysis panel is detached
 	QVariant stateValue = settings.value("windowState");
@@ -1207,11 +1287,9 @@ void MainWindow::savePreferences()
 	settings.setValue("analysis/resolution", ui->resolutionSpinBox->value());
 	settings.setValue("analysis/zoomX", GUIHelper::invScaleZoom(analysisPlotScene->getZoomX()));
 	settings.setValue("analysis/zoomY", GUIHelper::invScaleZoom(analysisPlotScene->getZoomY()));
-	QScrollBar* hScrollBar = ui->graphicsView->horizontalScrollBar();
-	double value = GUIHelper::invScale(hScrollBar->value());
+	double value = GUIHelper::invScale(ui->graphicsView->scrollOffsetX());
 	settings.setValue("analysis/scrollX", value);
-	QScrollBar* vScrollBar = ui->graphicsView->verticalScrollBar();
-	value = GUIHelper::invScale(vScrollBar->value());
+	value = GUIHelper::invScale(ui->graphicsView->scrollOffsetY());
 	settings.setValue("analysis/scrollY", value);
 
 	QStringList fileList, roles;
@@ -1265,6 +1343,7 @@ void MainWindow::updateRecentFiles()
 		else if (separatorsFound >= 1)
 		{
 			ui->menuFile->removeAction(action);
+			action->deleteLater();
 		}
 	}
 }

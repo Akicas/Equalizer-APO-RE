@@ -18,12 +18,24 @@
 */
 
 #include "stdafx.h"
+#include <algorithm>
 #include "BiQuad.h"
 
 using namespace std;
 
 BiQuad::BiQuad(Type type, double dbGain, double freq, double srate, double bandwidthOrQOrS, bool isBandwidthOrS)
 {
+	this->a0 = 1.0;
+	this->a[0] = this->a[1] = this->a[2] = this->a[3] = 0.0;
+	x1 = 0;
+	x2 = 0;
+	y1 = 0;
+	y2 = 0;
+
+	if (!std::isfinite(srate) || srate <= 0.0 || !std::isfinite(freq) || freq <= 0.0 || freq >= srate * 0.5
+		|| !std::isfinite(bandwidthOrQOrS) || bandwidthOrQOrS <= 0.0 || !std::isfinite(dbGain))
+		return;
+
 	double A;
 	if (type == PEAKING || type == LOW_SHELF || type == HIGH_SHELF)
 		A = pow(10, dbGain / 40);
@@ -37,7 +49,7 @@ BiQuad::BiQuad(Type type, double dbGain, double freq, double srate, double bandw
 	if (!isBandwidthOrS) // Q
 		alpha = sn / (2 * bandwidthOrQOrS);
 	else if (type == LOW_SHELF || type == HIGH_SHELF) // S
-		alpha = sn / 2 * sqrt((A + 1 / A) * (1 / bandwidthOrQOrS - 1) + 2);
+		alpha = sn / 2 * sqrt((std::max)(0.0, (A + 1 / A) * (1 / bandwidthOrQOrS - 1) + 2));
 	else // BW
 		alpha = sn * sinh(M_LN2 / 2 * bandwidthOrQOrS * omega / sn);
 
@@ -113,16 +125,22 @@ BiQuad::BiQuad(Type type, double dbGain, double freq, double srate, double bandw
 		break;
 	}
 
-	this->a0 = b0 / a0;
-	this->a[0] = b1 / a0;
-	this->a[1] = b2 / a0;
-	this->a[2] = a1 / a0;
-	this->a[3] = a2 / a0;
+	if (a0 == 0.0)
+		return;
 
-	x1 = 0;
-	x2 = 0;
-	y1 = 0;
-	y2 = 0;
+	const double nb0 = b0 / a0;
+	const double na0 = b1 / a0;
+	const double na1 = b2 / a0;
+	const double na2 = a1 / a0;
+	const double na3 = a2 / a0;
+	if (!std::isfinite(nb0) || !std::isfinite(na0) || !std::isfinite(na1) || !std::isfinite(na2) || !std::isfinite(na3))
+		return;
+
+	this->a0 = nb0;
+	this->a[0] = na0;
+	this->a[1] = na1;
+	this->a[2] = na2;
+	this->a[3] = na3;
 }
 
 double BiQuad::gainAt(double freq, double srate)

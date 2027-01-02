@@ -122,11 +122,15 @@ void CopyFilterGUIConnectionItem::paint(QPainter* painter, const QStyleOptionGra
 	QLineF l = line();
 	if (!l.isNull())
 	{
-		painter->setBrush(Qt::black);
+		bool dark = GUIHelper::isDarkMode();
+		QColor lineColor = dark ? QColor(QStringLiteral("#9aa0ae")) : QColor(Qt::black);
+		QColor selectedColor = dark ? QColor(QStringLiteral("#edb44c")) : QColor(Qt::blue);
+		painter->setBrush(lineColor);
+		painter->setPen(lineColor);
 		if (isSelected())
 		{
-			painter->setBrush(Qt::blue);
-			painter->setPen(QPen(Qt::blue, 1.5));
+			painter->setBrush(selectedColor);
+			painter->setPen(QPen(selectedColor, 1.5));
 		}
 		painter->drawLine(line());
 
@@ -162,10 +166,11 @@ void CopyFilterGUIConnectionItem::paint(QPainter* painter, const QStyleOptionGra
 			QRectF rect;
 			rect.setSize(size);
 			rect.moveCenter(center);
-			painter->setBrush(Qt::white);
+			painter->setBrush(dark ? QColor(QStringLiteral("#1c1e27")) : QColor(Qt::white));
 			painter->drawRoundedRect(rect.adjusted(-0.5, 0.5, 0.5, 0.5), 3, 3);
-			// make sure that text is visible in dark mode
-			if(painter->pen().color() == Qt::white)
+			if (dark)
+				painter->setPen(QColor(QStringLiteral("#e4e6eb")));
+			else if (painter->pen().color() == Qt::white)
 				painter->setPen(Qt::black);
 			painter->drawText(rect, Qt::AlignCenter, text);
 		}

@@ -28,7 +28,7 @@ class ChannelFilterGUIScene : public ChannelGraphScene
 {
 	Q_OBJECT
 public:
-	explicit ChannelFilterGUIScene();
+	explicit ChannelFilterGUIScene(QWidget* parent = nullptr);
 
 	void load(std::vector<std::wstring> channelNames, QStringList selectedChannels);
 	QStringList getSelectedChannels();

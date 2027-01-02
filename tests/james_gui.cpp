@@ -32,7 +32,9 @@ static bool checkChinese(const QLocale &locale, const QTemporaryDir &scripts)
     qApp->installTranslator(&editor);
     auto mainText = [](const char *source) { return QCoreApplication::translate("MainWindow", source); };
     if (mainText("Playback Config") != "播放配置" || mainText("Capture Config") != "捕获配置"
-        || mainText("[Playback] ") != "[播放] " || mainText("[Capture] ") != "[捕获] ")
+        || mainText("[Playback] ") != "[播放] " || mainText("[Capture] ") != "[捕获] "
+        || mainText("%0 ms (%1 s.)") != "%0 毫秒（%1 采样）"
+        || mainText("File changed") != "文件已更改")
         return false;
 
     auto hasLabel = [](QWidget &widget, const QString &text) {

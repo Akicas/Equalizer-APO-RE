@@ -59,6 +59,7 @@ public:
 
 protected:
 	void closeEvent(QCloseEvent* event) override;
+	void showEvent(QShowEvent* event) override;
 
 private slots:
 	void deviceSelected(int index);
@@ -91,6 +92,7 @@ private slots:
 	void on_actionAnalysisPanel_triggered(bool checked);
 
 	void languageSelected(bool selected);
+	void themeSelected(bool selected);
 	void on_actionResetAllGlobalPreferences_triggered();
 	void on_actionResetAllFileSpecificPreferences_triggered();
 

@@ -21,6 +21,18 @@
         <file>icons/edit-select-all.ico</file>
         <file>icons/power_off.svg</file>
         <file>icons/power_on.svg</file>
+        <file>icons/dark-mode/power_off.svg</file>
+        <file>icons/dark-mode/power_on.svg</file>
+        <file>icons/dark-mode/chevron-down.svg</file>
+        <file>icons/dark-mode/chevron-up.svg</file>
+        <file>icons/dark-mode/check.svg</file>
+        <file>icons/dark-mode/radio-checked.svg</file>
+        <file>icons/dark-mode/close.svg</file>
+        <file>icons/light-mode/check.svg</file>
+        <file>icons/light-mode/chevron-down.svg</file>
+        <file>icons/light-mode/chevron-up.svg</file>
+        <file>icons/light-mode/close.svg</file>
+        <file>icons/light-mode/radio-checked.svg</file>
         <file>icons/dark-mode/invert_response.svg</file>
         <file>icons/dark-mode/normalize_response.svg</file>
         <file>icons/dark-mode/reset_response.svg</file>

@@ -40,6 +40,13 @@ VSTPluginFilterGUI::VSTPluginFilterGUI(std::shared_ptr<VSTPluginLibrary> library
 	: ui(new Ui::VSTPluginFilterGUI), library(library), chunkData(chunkData), paramMap(paramMap)
 {
 	ui->setupUi(this);
+	if (GUIHelper::isDarkMode())
+	{
+		QPalette warnPalette = ui->warningTextEdit->palette();
+		warnPalette.setColor(QPalette::Base, QColor(QStringLiteral("#35281c")));
+		warnPalette.setColor(QPalette::Text, QColor(QStringLiteral("#f5c16c")));
+		ui->warningTextEdit->setPalette(warnPalette);
+	}
 	ui->frame->setVisible(false);
 	updatePermissionWarning();
 
@@ -155,19 +162,22 @@ void VSTPluginFilterGUI::initPlugin()
 	if (effect != NULL)
 		return;
 
+	bool dark = GUIHelper::isDarkMode();
+	QColor errorColor = dark ? QColor(QStringLiteral("#f4708a")) : QColor(Qt::red);
+	QColor normalColor = dark ? QColor(QStringLiteral("#e4e6eb")) : QColor(Qt::black);
 	QColor color;
 	QString text;
 	if (library->getLibPath() == L"")
 	{
 		text = tr("No file selected.");
-		color = Qt::red;
+		color = errorColor;
 	}
 	else
 	{
 		int result = library->initialize();
 		if (result < 0)
 		{
-			color = Qt::red;
+			color = errorColor;
 
 			switch (result)
 			{
@@ -198,7 +208,7 @@ void VSTPluginFilterGUI::initPlugin()
 				effect->setLanguage(QLocale().language() == QLocale::German ? 2 : 1);
 				effect->setAutomateFunc(bind(&VSTPluginFilterGUI::onAutomate, this));
 
-				color = Qt::black;
+				color = normalColor;
 				text = QString::fromStdWString(effect->getName());
 			}
 			else
@@ -206,7 +216,7 @@ void VSTPluginFilterGUI::initPlugin()
 				delete effect;
 				effect = NULL;
 
-				color = Qt::red;
+				color = errorColor;
 				text = tr("Plugin crashed during initialization.");
 			}
 		}
@@ -314,9 +324,10 @@ void VSTPluginFilterGUI::on_embedAction_toggled(bool checked)
 				ui->frame->setVisible(false);
 				ui->statusLabel->setVisible(true);
 
+				QColor errorColor = GUIHelper::isDarkMode() ? QColor(QStringLiteral("#f4708a")) : QColor(Qt::red);
 				QPalette palette = ui->statusLabel->palette();
-				palette.setColor(QPalette::Active, QPalette::WindowText, Qt::red);
-				palette.setColor(QPalette::Inactive, QPalette::WindowText, Qt::red);
+				palette.setColor(QPalette::Active, QPalette::WindowText, errorColor);
+				palette.setColor(QPalette::Inactive, QPalette::WindowText, errorColor);
 				ui->statusLabel->setPalette(palette);
 				ui->statusLabel->setText(tr("Plugin crashed when opening panel."));
 			}

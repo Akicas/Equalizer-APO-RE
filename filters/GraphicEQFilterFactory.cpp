@@ -18,6 +18,7 @@
 */
 
 #include "stdafx.h"
+#include <cmath>
 #include <regex>
 
 #include "helpers/MemoryHelper.h"
@@ -52,8 +53,8 @@ vector<IFilter*> GraphicEQFilterFactory::createFilter(const wstring& configPath,
 				wsmatch gainMatch = *it;
 				double freq = wcstod(freqMatch.str(0).c_str(), NULL);
 				double gain = wcstod(gainMatch.str(0).c_str(), NULL);
-				FilterNode node(freq, gain);
-				nodes.push_back(node);
+				if (std::isfinite(freq) && freq > 0.0 && std::isfinite(gain))
+					nodes.push_back(FilterNode(freq, gain));
 			}
 		}
 		sort(nodes.begin(), nodes.end());

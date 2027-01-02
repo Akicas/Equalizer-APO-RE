@@ -18,6 +18,7 @@
 */
 
 #include <string>
+#include "Editor/helpers/GUIHelper.h"
 #include "DeviceFilterGUI.h"
 #include "DeviceFilterGUIDialog.h"
 #include <filters/DeviceFilterFactory.h>
@@ -110,7 +111,7 @@ void DeviceFilterGUI::load(const QString& parameters)
 			values.append("");
 
 			QTreeWidgetItem* item = new QTreeWidgetItem(ui->treeWidget, values);
-			item->setForeground(1, QBrush(Qt::red));
+			item->setForeground(1, QBrush(GUIHelper::isDarkMode() ? QColor(QStringLiteral("#f4708a")) : QColor(Qt::red)));
 			lastItem = item;
 		}
 	}

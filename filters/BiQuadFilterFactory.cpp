@@ -102,7 +102,15 @@ vector<IFilter*> BiQuadFilterFactory::createFilter(const wstring& configPath, ws
 				{
 					wstring freqString = match.str(1);
 					freq = getFreq(freqString);
-					stream << " with frequency " << freq << " Hz";
+					if (!std::isfinite(freq) || freq <= 0.0)
+					{
+						LogF(L"Invalid frequency in filter string %s%s", typeString.c_str(), parameters.c_str());
+						error = true;
+					}
+					else
+					{
+						stream << " with frequency " << freq << " Hz";
+					}
 				}
 				else
 				{
@@ -119,7 +127,12 @@ vector<IFilter*> BiQuadFilterFactory::createFilter(const wstring& configPath, ws
 					{
 						wstring gainString = match.str(1);
 						gain = wcstod(gainString.c_str(), NULL);
-						if (type == BiQuad::PEAKING)
+						if (!std::isfinite(gain))
+						{
+							LogF(L"Invalid gain in filter string %s%s", typeString.c_str(), parameters.c_str());
+							error = true;
+						}
+						else if (type == BiQuad::PEAKING)
 							stream << ", gain " << gain << " dB";
 						else
 							stream << " and gain " << gain << " dB";
@@ -136,7 +149,15 @@ vector<IFilter*> BiQuadFilterFactory::createFilter(const wstring& configPath, ws
 				{
 					wstring qString = match.str(1);
 					bandwidthOrQOrS = wcstod(qString.c_str(), NULL);
-					stream << " and Q " << bandwidthOrQOrS;
+					if (!std::isfinite(bandwidthOrQOrS) || bandwidthOrQOrS < 0.0)
+					{
+						LogF(L"Invalid Q in filter string %s%s", typeString.c_str(), parameters.c_str());
+						error = true;
+					}
+					else
+					{
+						stream << " and Q " << bandwidthOrQOrS;
+					}
 				}
 
 				found = regex_search(parameters, match, regexBW);
@@ -148,8 +169,16 @@ vector<IFilter*> BiQuadFilterFactory::createFilter(const wstring& configPath, ws
 					{
 						wstring bwString = match.str(1);
 						bandwidthOrQOrS = wcstod(bwString.c_str(), NULL);
-						isBandwidthOrS = true;
-						stream << " and bandwidth " << bandwidthOrQOrS << " octaves";
+						if (!std::isfinite(bandwidthOrQOrS) || bandwidthOrQOrS < 0.0)
+						{
+							LogF(L"Invalid bandwidth in filter string %s%s", typeString.c_str(), parameters.c_str());
+							error = true;
+						}
+						else
+						{
+							isBandwidthOrS = true;
+							stream << " and bandwidth " << bandwidthOrQOrS << " octaves";
+						}
 					}
 				}
 
@@ -162,8 +191,16 @@ vector<IFilter*> BiQuadFilterFactory::createFilter(const wstring& configPath, ws
 					{
 						wstring slopeString = match.str(1);
 						bandwidthOrQOrS = wcstod(slopeString.c_str(), NULL);
-						isBandwidthOrS = true;
-						stream << " and slope " << bandwidthOrQOrS << " dB";
+						if (!std::isfinite(bandwidthOrQOrS) || bandwidthOrQOrS < 0.0)
+						{
+							LogF(L"Invalid slope in filter string %s%s", typeString.c_str(), parameters.c_str());
+							error = true;
+						}
+						else
+						{
+							isBandwidthOrS = true;
+							stream << " and slope " << bandwidthOrQOrS << " dB";
+						}
 					}
 				}
 

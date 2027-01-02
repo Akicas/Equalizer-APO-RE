@@ -58,13 +58,15 @@ QString ChannelGraphItem::getName() const
 
 void ChannelGraphItem::paint(QPainter* painter, QColor color)
 {
+	bool dark = GUIHelper::isDarkMode();
 	QRectF rect = boundingRect();
 	QLinearGradient gradient(rect.topLeft(), rect.bottomLeft());
-	gradient.setColorAt(0, QColor(255, 255, 255));
+	gradient.setColorAt(0, dark ? color.lighter(118) : QColor(255, 255, 255));
 	gradient.setColorAt(1, color);
 	painter->setBrush(gradient);
-	// make sure that text is visible in dark mode
-	if(painter->pen().color() == Qt::white)
+	if (dark)
+		painter->setPen(QColor(QStringLiteral("#e4e6eb")));
+	else if (painter->pen().color() == Qt::white)
 		painter->setPen(Qt::black);
 	painter->drawRoundedRect(rect, GUIHelper::scale(margin), GUIHelper::scale(margin));
 	painter->drawText(rect.translated(1, -1), Qt::AlignCenter, name);

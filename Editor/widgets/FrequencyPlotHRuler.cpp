@@ -40,7 +40,7 @@ void FrequencyPlotHRuler::paintEvent(QPaintEvent*)
 	FrequencyPlotScene* s = view->scene();
 	QFontMetrics metrics = painter.fontMetrics();
 	bool dark = GUIHelper::isDarkMode();
-	painter.setPen(dark ? QColor(200, 200, 200) : QColor(50, 50, 50));
+	painter.setPen(dark ? QColor(QStringLiteral("#9aa0ae")) : QColor(50, 50, 50));
 
 	QPointF topLeft = view->mapToScene(0, 0);
 	QPointF bottomRight = view->mapToScene(view->viewport()->width(), view->viewport()->height());
@@ -115,10 +115,10 @@ void FrequencyPlotHRuler::paintEvent(QPaintEvent*)
 			topTriangle.lineTo(QPoint(center, rect.top() - 3));
 			path = path.united(topTriangle);
 
-			painter.setPen(dark ? QColor(200,200,200) : Qt::black);
-			painter.setBrush(dark ? Qt::black : Qt::white);
+			painter.setPen(dark ? QColor(QStringLiteral("#454a5c")) : QColor(Qt::black));
+			painter.setBrush(dark ? QColor(QStringLiteral("#1c1e27")) : QColor(Qt::white));
 			painter.drawPath(path);
-			painter.setPen(dark ? QColor(147,161,229) : Qt::blue);
+			painter.setPen(dark ? QColor(QStringLiteral("#edb44c")) : QColor(Qt::blue));
 			painter.drawText(center, 0, 0, height(), Qt::TextDontClip | Qt::AlignCenter, text);
 		}
 	}

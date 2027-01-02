@@ -19,6 +19,7 @@
 
 #include <QFileDialog>
 
+#include "Editor/helpers/GUIHelper.h"
 #include "helpers/RegistryHelper.h"
 #include "IncludeFilterGUI.h"
 #include "ui_IncludeFilterGUI.h"
@@ -27,6 +28,14 @@ IncludeFilterGUI::IncludeFilterGUI(FilterTable* filterTable, const QString& path
 	: ui(new Ui::IncludeFilterGUI), filterTable(filterTable)
 {
 	ui->setupUi(this);
+	if (GUIHelper::isDarkMode())
+	{
+		const QColor errorColor(QStringLiteral("#f4708a"));
+		QPalette pal = ui->errorLabel->palette();
+		pal.setColor(QPalette::Active, QPalette::WindowText, errorColor);
+		pal.setColor(QPalette::Inactive, QPalette::WindowText, errorColor);
+		ui->errorLabel->setPalette(pal);
+	}
 
 	ui->pathLineEdit->setText(path);
 

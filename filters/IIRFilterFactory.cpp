@@ -18,6 +18,7 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 */
 
 #include "stdafx.h"
+#include <cerrno>
 #include <cmath>
 #define _USE_MATH_DEFINES
 #include <cmath>
@@ -59,31 +60,45 @@ vector<IFilter*> IIRFilterFactory::createFilter(const wstring& configPath, wstri
 				if (found)
 				{
 					wstring orderString = match.str(1);
-					unsigned order = wcstol(orderString.c_str(), NULL, 10);
+					errno = 0;
+					unsigned long long parsedOrder = wcstoull(orderString.c_str(), NULL, 10);
 
-					if (order < 1)
+					if (errno == ERANGE || parsedOrder < 1 || parsedOrder > 1024)
 					{
-						LogF(L"Order %d not supported, must at least be 1", order);
+						LogF(L"Order %s not supported, must be between 1 and 1024", orderString.c_str());
 					}
 					else
 					{
+						size_t order = (size_t)parsedOrder;
 						found = regex_search(parameters, match, regexCoefficients);
 
 						if (found)
 						{
 							wstring coefficientsString = match.str(1);
 							vector<wstring> coefficientStrings = StringHelper::split(coefficientsString, L' ');
-							if (coefficientStrings.size() != (order + 1) * 2)
+							size_t expectedCount = (order + 1) * 2;
+							if (coefficientStrings.size() != expectedCount)
 							{
-								LogF(L"Invalid number of coefficients. Expected %d coefficients instead of %d", (order + 1) * 2, coefficientStrings.size());
+								LogF(L"Invalid number of coefficients. Expected %zu coefficients instead of %zu", expectedCount, coefficientStrings.size());
 							}
 							else
 							{
 								vector<double> coefficients;
+								bool allFinite = true;
 								for (auto it = coefficientStrings.begin(); it != coefficientStrings.end(); it++)
 								{
-									coefficients.push_back(wcstod(it->c_str(), NULL));
+									double c = wcstod(it->c_str(), NULL);
+									if (!std::isfinite(c))
+									{
+										LogF(L"Invalid non-finite IIR coefficient: %s", it->c_str());
+										allFinite = false;
+										break;
+									}
+									coefficients.push_back(c);
 								}
+
+								if (!allFinite)
+									return {};
 
 								if (coefficients[order + 1] == 0.0 || !std::isfinite(coefficients[order + 1]))
 								{
@@ -93,9 +108,9 @@ vector<IFilter*> IIRFilterFactory::createFilter(const wstring& configPath, wstri
 
 								wstringstream stream;
 								stream << L"Adding IIR filter of order " << order << " with coefficients";
-								for (unsigned i = 0; i <= order; i++)
+								for (size_t i = 0; i <= order; i++)
 									stream << L" b" << i << L"=" << coefficients[i];
-								for (unsigned i = 0; i <= order; i++)
+								for (size_t i = 0; i <= order; i++)
 									stream << L" a" << i << L"=" << coefficients[i + order + 1];
 
 								TraceF(L"%s", stream.str().c_str());

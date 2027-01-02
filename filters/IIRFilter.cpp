@@ -29,6 +29,7 @@ using namespace std;
 IIRFilter::IIRFilter(const vector<double>& coefficients)
 {
 	order = 0;
+	channelCount = 0;
 	b0 = 1.0;
 	a = b = x = y = NULL;
 	if (coefficients.size() < 2)

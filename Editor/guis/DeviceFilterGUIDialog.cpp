@@ -68,7 +68,7 @@ DeviceFilterGUIDialog::DeviceFilterGUIDialog(DeviceFilterGUI* gui, DeviceFilterG
 		item->setHidden(!matches && !apoInfo->isInstalled() && ui->showOnlyInstalledCheckBox->isChecked());
 		if (!apoInfo->isInstalled())
 			for (int i = 0; i < ui->treeWidget->columnCount(); i++)
-				item->setForeground(i, QBrush(Qt::gray));
+				item->setForeground(i, QBrush(GUIHelper::isDarkMode() ? QColor(QStringLiteral("#696e7c")) : QColor(Qt::gray)));
 	}
 
 	for (int i = 0; i < ui->treeWidget->columnCount(); i++)

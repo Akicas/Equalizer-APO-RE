@@ -66,7 +66,12 @@ void DelayFilterGUI::on_delayDial_valueChanged(int value)
 void DelayFilterGUI::on_delaySpinBox_valueChanged(double value)
 {
 	bool previousValue = ui->delayDial->blockSignals(true);
-	ui->delayDial->setValue(round(dialSteps * log(value / dialMin) / log(dialMax / dialMin)));
+	if (value <= dialMin)
+		ui->delayDial->setValue(ui->delayDial->minimum());
+	else if (value >= dialMax)
+		ui->delayDial->setValue(ui->delayDial->maximum());
+	else
+		ui->delayDial->setValue(round(dialSteps * log(value / dialMin) / log(dialMax / dialMin)));
 	ui->delayDial->blockSignals(previousValue);
 
 	emit updateModel();

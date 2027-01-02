@@ -104,6 +104,8 @@ vector<wstring> ChannelHelper::getChannelNames(int channelCount, int channelMask
 
 int ChannelHelper::getChannelIndex(std::wstring word, const std::vector<std::wstring>& channelNames, bool allowNew)
 {
+	if (word.empty())
+		return -1;
 	int channelIndex = -1;
 
 	if (iswdigit(word[0]))

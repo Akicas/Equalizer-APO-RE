@@ -72,6 +72,7 @@ void AnalysisPlotView::drawBackground(QPainter* painter, const QRectF& rect)
 	path.lineTo(rect.right() + 1, rect.bottom() + 1);
 	path.lineTo(rect.left() - 1, rect.bottom() + 1);
 
+	bool dark = GUIHelper::isDarkMode();
 	double thresholdY = s->dbToY(0);
 	if (rect.top() < thresholdY)
 	{
@@ -79,12 +80,11 @@ void AnalysisPlotView::drawBackground(QPainter* painter, const QRectF& rect)
 		rectPath.addRect(rect.left(), rect.top(), rect.width(), min(thresholdY - rect.top(), rect.height()));
 		QPainterPath clippingPath = path.intersected(rectPath);
 		painter->setPen(Qt::NoPen);
-		painter->setBrush(Qt::red);
+		painter->setBrush(dark ? QColor(239, 108, 128, 155) : QBrush(Qt::red));
 		painter->drawPath(clippingPath);
 		painter->setBrush(Qt::NoBrush);
 	}
 
-    bool dark = GUIHelper::isDarkMode();
-    painter->setPen(dark ? Qt::white : Qt::black);
+	painter->setPen(dark ? QPen(QColor(QStringLiteral("#edb44c")), 1.6) : QPen(Qt::black));
 	painter->drawPath(path);
 }

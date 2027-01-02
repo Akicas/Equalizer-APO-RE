@@ -30,7 +30,7 @@ ChannelFilterGUI::ChannelFilterGUI(const QString& parameters, int selectedChanne
 
 	this->selectedChannelMask = selectedChannelMask;
 
-	scene = new ChannelFilterGUIScene;
+	scene = new ChannelFilterGUIScene(ui->graphicsView);
 	ui->graphicsView->setScene(scene);
 	ui->graphicsView->setBackgroundRole(QPalette::Window);
 	connect(scene, SIGNAL(selectionChanged()), this, SLOT(updateSelectedChannels()));

@@ -19,6 +19,7 @@
 
 #include <QGraphicsScene>
 
+#include "Editor/helpers/GUIHelper.h"
 #include "CopyFilterGUIScene.h"
 #include "CopyFilterGUIChannelItem.h"
 
@@ -30,11 +31,12 @@ CopyFilterGUIChannelItem::CopyFilterGUIChannelItem(const QString& name, bool out
 
 void CopyFilterGUIChannelItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
 {
+	bool dark = GUIHelper::isDarkMode();
 	QColor color;
 	if (output)
-		color = QColor(255, 194, 194);
+		color = dark ? QColor(QStringLiteral("#3d222b")) : QColor(255, 194, 194);
 	else
-		color = QColor(176, 255, 176);
+		color = dark ? QColor(QStringLiteral("#1d332d")) : QColor(176, 255, 176);
 
 	ChannelGraphItem::paint(painter, color);
 }

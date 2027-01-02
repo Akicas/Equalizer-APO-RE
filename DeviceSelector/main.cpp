@@ -73,7 +73,12 @@ int main(int argc, char* argv[])
 			}
 		}
 
-		VoicemeeterAPOInfo::ensureVoicemeeterClientRunning();
+		try
+		{
+			VoicemeeterAPOInfo::ensureVoicemeeterClientRunning();
+		}
+		catch (RegistryException&) {}
+		catch (const std::exception&) {}
 	}
 	else
 	{

@@ -70,11 +70,14 @@ void LiveprogFilterGUI::refresh()
         status->setText(tr("No script selected"));
         return;
     }
+    const bool dark = qApp && qApp->palette().color(QPalette::Window).lightness() < 128;
+    const QString errorStyle = dark ? QStringLiteral("color:#f4708a") : QStringLiteral("color:#d64545");
+    const QString okStyle = dark ? QStringLiteral("color:#4ade80") : QStringLiteral("color:#23864a");
     auto path = QDir::toNativeSeparators(QString::fromStdWString(c.file));
     if (!QFileInfo(path).isFile())
     {
         status->setText(tr("Script file not found"));
-        status->setStyleSheet("color:#d64545");
+        status->setStyleSheet(errorStyle);
         return;
     }
     watcher.addPath(path);
@@ -104,13 +107,15 @@ void LiveprogFilterGUI::refresh()
         message = tr("@sample section not found");
     else if (probe.error == checkErrorCode(-3))
         message = tr("Syntax error at @sample section");
+    else if (probe.error == checkErrorCode(-4))
+        message = tr("Execution budget exceeded at @init section");
     if (ok && !readable)
     {
         ok = false;
         message = tr("Audio service cannot read this script. Copy it to the config folder.");
     }
     status->setText(message);
-    status->setStyleSheet(ok ? "color:#23864a" : "color:#d64545");
+    status->setStyleSheet(ok ? okStyle : errorStyle);
     for (auto &p : c.parameters)
     {
         auto box = new QDoubleSpinBox;

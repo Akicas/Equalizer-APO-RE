@@ -19,6 +19,7 @@
 
 #include <QPainter>
 
+#include "Editor/helpers/GUIHelper.h"
 #include "ChannelFilterGUIScene.h"
 #include "ChannelFilterGUIChannelItem.h"
 
@@ -30,16 +31,33 @@ ChannelFilterGUIChannelItem::ChannelFilterGUIChannelItem(const QString& name)
 
 void ChannelFilterGUIChannelItem::paint(QPainter* painter, const QStyleOptionGraphicsItem* option, QWidget* widget)
 {
+	bool dark = GUIHelper::isDarkMode();
 	QColor color;
 
 	if (isSelected())
 	{
-		color = QColor(176, 229, 255);
+		if (dark)
+		{
+			painter->setPen(QColor(QStringLiteral("#edb44c")));
+			color = QColor(QStringLiteral("#3a2d15"));
+		}
+		else
+		{
+			color = QColor(176, 229, 255);
+		}
 	}
 	else
 	{
-		painter->setPen(QColor(156, 156, 156));
-		color = QColor(204, 204, 204);
+		if (dark)
+		{
+			painter->setPen(QColor(QStringLiteral("#3c4052")));
+			color = QColor(QStringLiteral("#1f222b"));
+		}
+		else
+		{
+			painter->setPen(QColor(156, 156, 156));
+			color = QColor(204, 204, 204);
+		}
 	}
 
 	ChannelGraphItem::paint(painter, color);

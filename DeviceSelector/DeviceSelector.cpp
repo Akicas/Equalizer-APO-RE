@@ -74,7 +74,6 @@ DeviceSelector::DeviceSelector(QWidget* parent)
 	connect(ui.buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
 	connect(ui.buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
 	connect(this, &QDialog::accepted, this, &DeviceSelector::onDialogAccepted);
-	connect(this, &QDialog::rejected, this, &DeviceSelector::onDialogRejected);
 	connect(ui.copyDeviceCommandAction, &QAction::triggered, this, &DeviceSelector::onCopyDeviceCommandClicked);
 	connect(ui.troubleshootingGroupBox, &QGroupBox::toggled, this, &DeviceSelector::onTroubleShootingToggled);
 	connect(ui.installPreMixCheckBox, &QCheckBox::clicked, this, &DeviceSelector::onTroubleShootingOptionChanged);
@@ -189,12 +188,17 @@ void DeviceSelector::onDialogAccepted()
 		}
 	}
 
-	VoicemeeterAPOInfo::ensureVoicemeeterClientRunning();
+	try
+	{
+		VoicemeeterAPOInfo::ensureVoicemeeterClientRunning();
+	}
+	catch (RegistryException&) {}
+	catch (const std::exception&) {}
 
 	finish(deviceUpdated);
 }
 
-void DeviceSelector::onDialogRejected()
+void DeviceSelector::reject()
 {
 	if (hasUpgrades())
 	{
@@ -203,6 +207,7 @@ void DeviceSelector::onDialogRejected()
 			return;
 	}
 
+	QDialog::reject();
 	finish(false);
 }
 

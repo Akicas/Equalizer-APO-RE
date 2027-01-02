@@ -14,8 +14,11 @@ struct ConvolutionConfig
 
 	static ConvolutionConfig parse(std::wstring text)
 	{
-		text.erase(0, text.find_first_not_of(L" \t"));
-		text.erase(text.find_last_not_of(L" \t\r\n") + 1);
+		auto first = text.find_first_not_of(L" \t\r\n");
+		if (first == std::wstring::npos)
+			return {};
+		auto last = text.find_last_not_of(L" \t\r\n");
+		text = text.substr(first, last - first + 1);
 		if (text.size() >= 2 && text.front() == L'"' && text.back() == L'"')
 			return {text.substr(1, text.size() - 2)};
 		ConvolutionConfig result;

@@ -127,6 +127,12 @@ HRESULT EqualizerAPO::Initialize(UINT32 cbDataSize, BYTE* pbyData)
 	engine.setPreMix((apoGuid == EQUALIZERAPO_PRE_MIX_GUID) != 0);
 
 	engine.setPassThrough(false);
+	if (!initStruct->pAPOEndpointProperties)
+	{
+		LogF(L"Missing endpoint properties, passing audio through unchanged");
+		engine.setPassThrough(true);
+		return S_OK;
+	}
 	PROPVARIANT var;
 	PropVariantInit(&var);
 	HRESULT hr = initStruct->pAPOEndpointProperties->GetValue(PKEY_AudioEndpoint_GUID, &var);
@@ -273,7 +279,7 @@ HRESULT EqualizerAPO::Initialize(UINT32 cbDataSize, BYTE* pbyData)
 HRESULT EqualizerAPO::IsInputFormatSupported(IAudioMediaType* pOutputFormat,
 	IAudioMediaType* pRequestedInputFormat, IAudioMediaType** ppSupportedInputFormat)
 {
-	if (!pRequestedInputFormat)
+	if (!pOutputFormat || !pRequestedInputFormat || !ppSupportedInputFormat)
 		return E_POINTER;
 
 	UNCOMPRESSEDAUDIOFORMAT inFormat;
@@ -326,7 +332,7 @@ HRESULT EqualizerAPO::IsInputFormatSupported(IAudioMediaType* pOutputFormat,
 		}
 	}
 
-	if (hr == S_FALSE)
+	if (hr == S_FALSE && *ppSupportedInputFormat != NULL)
 	{
 		UNCOMPRESSEDAUDIOFORMAT supportedFormat;
 		HRESULT hr2 = (*ppSupportedInputFormat)->GetUncompressedAudioFormat(&supportedFormat);

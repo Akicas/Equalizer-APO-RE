@@ -34,5 +34,5 @@ QSize CompactToolBar::sizeHint() const
 
 void CompactToolBar::updateMaximumHeight()
 {
-	setMaximumHeight(QToolBar::sizeHint().height());
+	setMaximumHeight(qMax(minimumHeight(), QToolBar::sizeHint().height()));
 }
